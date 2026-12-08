@@ -22,3 +22,45 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+
+
+# NetBeans
+**/nbproject/private/
+**/build/
+**/dist/
+**/nbbuild/
+**/nbdist/
+
+# IDE
+.vscode/
+.idea/
+
+# Cryptographic material
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.key
+*.pem
+*.pkcs12
+
+# Secrets and local configuration
+.env
+.env.*
+*.secrets
+secrets/
+config/local/
+*.local.properties
+
+# Security evidence and sensitive runtime data
+*.pcap
+*.pcapng
+runtime/
+checkpoints/
+backups/
+
+# Temporary files
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini
