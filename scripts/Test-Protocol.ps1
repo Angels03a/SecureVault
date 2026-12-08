@@ -26,7 +26,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 try {
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de las pruebas.' }
-    & $java -cp $output securevault.common.protocol.ProtocolTests
+    & $java -cp $output securevault.common.protocolo.PruebasProtocolo
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del protocolo.' }
 } finally {
     Remove-Item -LiteralPath $output -Recurse -Force

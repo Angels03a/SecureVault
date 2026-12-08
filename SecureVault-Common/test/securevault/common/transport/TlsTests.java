@@ -17,15 +17,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
-import securevault.common.protocol.FrameCodec;
-import securevault.common.protocol.FrameReadResult;
-import securevault.common.protocol.ProtocolLimits;
+import securevault.common.protocolo.CodificadorTramas;
+import securevault.common.protocolo.ResultadoLecturaTrama;
+import securevault.common.protocolo.LimitesProtocolo;
 
 public final class TlsTests {
 
     private static final Logger LOGGER = Logger.getLogger(TlsTests.class.getName());
     private static final byte[] MESSAGE = "securevault-test".getBytes(StandardCharsets.UTF_8);
-    private static final FrameCodec CODEC = new FrameCodec(ProtocolLimits.MAX_CONTROL_FRAME_BYTES);
+    private static final CodificadorTramas CODEC = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
     private final Path directory;
     private final String password;
     private final TlsTransport server;
@@ -160,11 +160,11 @@ public final class TlsTests {
         boolean isAccepted = false;
         try (SSLSocket socket = endpoint.accept(listener)) {
             requireSuite(socket);
-            try (FrameReadResult frame = CODEC.read(socket.getInputStream())) {
-                if (frame.getStatus() == FrameReadResult.Status.ACCEPTED) {
-                    byte[] body = frame.takeBody().get();
+            try (ResultadoLecturaTrama frame = CODEC.leerTrama(socket.getInputStream())) {
+                if (frame.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
+                    byte[] body = frame.extraerContenido().get();
                     try {
-                        isAccepted = Arrays.equals(MESSAGE, body) && CODEC.write(socket.getOutputStream(), body);
+                        isAccepted = Arrays.equals(MESSAGE, body) && CODEC.escribirTrama(socket.getOutputStream(), body);
                     } finally {
                         Arrays.fill(body, (byte) 0);
                     }
@@ -180,10 +180,10 @@ public final class TlsTests {
         boolean isAccepted = false;
         try (SSLSocket socket = client.connect(address)) {
             requireSuite(socket);
-            require(CODEC.write(socket.getOutputStream(), MESSAGE), "No se escribió trama");
-            try (FrameReadResult frame = CODEC.read(socket.getInputStream())) {
-                if (frame.getStatus() == FrameReadResult.Status.ACCEPTED) {
-                    byte[] body = frame.takeBody().get();
+            require(CODEC.escribirTrama(socket.getOutputStream(), MESSAGE), "No se escribió trama");
+            try (ResultadoLecturaTrama frame = CODEC.leerTrama(socket.getInputStream())) {
+                if (frame.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
+                    byte[] body = frame.extraerContenido().get();
                     try {
                         isAccepted = Arrays.equals(MESSAGE, body);
                     } finally {
