@@ -10,16 +10,19 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import securevault.common.protocolo.CodificadorTramas;
-import securevault.common.protocolo.ResultadoLecturaTrama;
 import securevault.common.protocolo.LimitesProtocolo;
+import securevault.common.protocolo.ResultadoLecturaTrama;
 
 public final class TlsTests {
 
@@ -39,7 +42,8 @@ public final class TlsTests {
         mutualServer = TlsTransport.mutualServer(load("core-server"), certificate("proxy-client"));
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args)
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         String password = System.getenv("SV_TLS_TEST_PASSWORD");
         if (args.length != 1 || password == null) {
             throw new IllegalArgumentException("Material de pruebas TLS requerido");
@@ -47,7 +51,8 @@ public final class TlsTests {
         new TlsTests(Paths.get(args[0]), password).run();
     }
 
-    private void run() throws Exception {
+    private void run()
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         exchange(server, TlsTransport.client(certificate("proxy-server")), true);
         exchange(mutualServer, TlsTransport.mutualClient(certificate("core-server"), load("proxy-client")), true);
         exchange(server, TlsTransport.client(certificate("core-server")), false);
@@ -70,12 +75,13 @@ public final class TlsTests {
         return directory.resolve(name).resolve(name + ".cer");
     }
 
-    private void serverCertificate_wrongSan_rejects() throws Exception {
+    private void serverCertificate_wrongSan_rejects()
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         TlsTransport wrongServer = TlsTransport.server(load("wrong-san"));
         exchange(wrongServer, TlsTransport.client(certificate("wrong-san")), false);
     }
 
-    private void clientCertificate_wrongPurpose_rejects() throws Exception {
+    private void clientCertificate_wrongPurpose_rejects() throws IOException {
         boolean isRejected = false;
         try {
             TlsTransport.client(certificate("proxy-client"));
@@ -86,7 +92,7 @@ public final class TlsTests {
         passed++;
     }
 
-    private void identity_wrongPassword_clearsPassword() throws Exception {
+    private void identity_wrongPassword_clearsPassword() {
         char[] wrongPassword = "invalid-test-password".toCharArray();
         boolean isRejected = false;
         try {
@@ -99,11 +105,17 @@ public final class TlsTests {
         passed++;
     }
 
-    private void connection_plaintext_rejects() throws Exception {
+    private void connection_plaintext_rejects()
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (SSLServerSocket listener = server.listen(new InetSocketAddress("127.0.0.1", 0))) {
             listener.setSoTimeout(5000);
-            Future<Boolean> serverOutcome = executor.submit(() -> echo(server, listener));
+            Future<Boolean> serverOutcome = executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return echo(server, listener);
+                }
+            });
             try (Socket socket = new Socket("127.0.0.1", listener.getLocalPort())) {
                 socket.getOutputStream().write(MESSAGE);
                 socket.getOutputStream().flush();
@@ -116,11 +128,17 @@ public final class TlsTests {
         }
     }
 
-    private void connection_idleHandshake_timesOut() throws Exception {
+    private void connection_idleHandshake_timesOut()
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (SSLServerSocket listener = server.listen(new InetSocketAddress("127.0.0.1", 0))) {
             listener.setSoTimeout(5000);
-            Future<Boolean> serverOutcome = executor.submit(() -> hasHandshakeTimedOut(listener));
+            Future<Boolean> serverOutcome = executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() throws IOException, GeneralSecurityException {
+                    return hasHandshakeTimedOut(listener);
+                }
+            });
             try (Socket socket = new Socket("127.0.0.1", listener.getLocalPort())) {
                 require(serverOutcome.get(12, TimeUnit.SECONDS), "Handshake inactivo sin timeout");
             }
@@ -140,12 +158,18 @@ public final class TlsTests {
         return hasTimedOut;
     }
 
-    private void exchange(TlsTransport endpoint, TlsTransport client, boolean expectSuccess) throws Exception {
+    private void exchange(TlsTransport endpoint, TlsTransport client, boolean expectSuccess)
+            throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         try (SSLServerSocket listener = endpoint.listen(new InetSocketAddress(loopback, 0))) {
             listener.setSoTimeout(5000);
-            Future<Boolean> serverOutcome = executor.submit(() -> echo(endpoint, listener));
+            Future<Boolean> serverOutcome = executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return echo(endpoint, listener);
+                }
+            });
             boolean isClientAccepted = send(client, new InetSocketAddress(loopback, listener.getLocalPort()));
             boolean isServerAccepted = serverOutcome.get(12, TimeUnit.SECONDS);
             require(isClientAccepted == expectSuccess && isServerAccepted == expectSuccess,
@@ -162,7 +186,7 @@ public final class TlsTests {
             requireSuite(socket);
             try (ResultadoLecturaTrama frame = CODEC.leerTrama(socket.getInputStream())) {
                 if (frame.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
-                    byte[] body = frame.extraerContenido().get();
+                    byte[] body = frame.extraerContenido().obtenerValor();
                     try {
                         isAccepted = Arrays.equals(MESSAGE, body) && CODEC.escribirTrama(socket.getOutputStream(), body);
                     } finally {
@@ -183,7 +207,7 @@ public final class TlsTests {
             require(CODEC.escribirTrama(socket.getOutputStream(), MESSAGE), "No se escribió trama");
             try (ResultadoLecturaTrama frame = CODEC.leerTrama(socket.getInputStream())) {
                 if (frame.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
-                    byte[] body = frame.extraerContenido().get();
+                    byte[] body = frame.extraerContenido().obtenerValor();
                     try {
                         isAccepted = Arrays.equals(MESSAGE, body);
                     } finally {

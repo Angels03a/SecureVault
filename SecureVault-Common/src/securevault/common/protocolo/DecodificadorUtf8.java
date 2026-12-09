@@ -6,7 +6,6 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Optional;
 
 public final class DecodificadorUtf8 {
 
@@ -16,8 +15,8 @@ public final class DecodificadorUtf8 {
     /**
      * Decodifica UTF-8 estricto. El consumidor debe limpiar el arreglo que recibe.
      */
-    public static Optional<char[]> decodificar(byte[] contenido) {
-        Optional<char[]> contenidoDecodificado = Optional.empty();
+    public static ResultadoOperacion<char[]> decodificar(byte[] contenido) {
+        ResultadoOperacion<char[]> contenidoDecodificado = ResultadoOperacion.rechazado();
         if (contenido != null && contenido.length > 0 && contenido.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE) {
             char[] bufferTemporal = new char[contenido.length];
             try {
@@ -29,16 +28,16 @@ public final class DecodificadorUtf8 {
         return contenidoDecodificado;
     }
 
-    private static Optional<char[]> decodificarEnBuffer(byte[] contenido, char[] bufferTemporal) {
+    private static ResultadoOperacion<char[]> decodificarEnBuffer(byte[] contenido, char[] bufferTemporal) {
         // Rechazar secuencias malformadas en lugar de sustituir caracteres.
         CharsetDecoder decodificador = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
         CharBuffer caracteres = CharBuffer.wrap(bufferTemporal);
-        Optional<char[]> contenidoDecodificado = Optional.empty();
+        ResultadoOperacion<char[]> contenidoDecodificado = ResultadoOperacion.rechazado();
         if (decodificador.decode(ByteBuffer.wrap(contenido), caracteres, true).isUnderflow()
                 && decodificador.flush(caracteres).isUnderflow()) {
-            contenidoDecodificado = Optional.of(Arrays.copyOf(bufferTemporal, caracteres.position()));
+            contenidoDecodificado = ResultadoOperacion.aceptado(Arrays.copyOf(bufferTemporal, caracteres.position()));
         }
         return contenidoDecodificado;
     }

@@ -1,6 +1,14 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
+if ($env:SV_DB_SCHEMA -ne 'securevault_pruebas' -or $env:SV_DB_USER -ne 'sv_core_prueba') {
+    throw 'Configure el esquema y cuenta de pruebas antes de la integracion M2M.'
+}
+$driver = $env:SV_DB_DRIVER_JAR
+if (-not $driver -or -not (Test-Path -LiteralPath $driver -PathType Leaf) -or
+        (Split-Path -Leaf $driver) -ne 'mysql-connector-j-26.10.0.jar') {
+    throw 'SV_DB_DRIVER_JAR debe apuntar al conector JDBC externo.'
+}
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
 if (-not (Test-Path $java -PathType Leaf) -or -not (Test-Path $javac -PathType Leaf)) {
@@ -35,7 +43,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de M2M y aplicaciones.' }
     & $java -cp $classes securevault.pruebas.PruebasM2m
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas M2M.' }
-    & $java -cp $classes securevault.pruebas.PruebasRed $output
+    & $java -cp "$classes;$driver" securevault.pruebas.PruebasRed $output
     if ($LASTEXITCODE -ne 0) {
         foreach ($name in @('core.log','proxy.log')) {
             $log = Join-Path $output $name

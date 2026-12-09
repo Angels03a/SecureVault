@@ -1,7 +1,7 @@
 package securevault.common.configuracion;
 
-import java.util.OptionalInt;
 import java.util.regex.Pattern;
+import securevault.common.protocolo.ResultadoOperacion;
 
 public final class ConfiguracionEntorno {
 
@@ -21,7 +21,7 @@ public final class ConfiguracionEntorno {
         }
         String valor = System.getenv(nombreVariable);
         if (valor == null || valor.trim().isEmpty()) {
-            throw new IllegalStateException("Falta configuración requerida: " + nombreVariable);
+            throw new ConfiguracionInvalidaException("Falta configuración requerida: " + nombreVariable);
         }
         return valor;
     }
@@ -32,19 +32,19 @@ public final class ConfiguracionEntorno {
     }
 
     public static int obtenerPuertoObligatorio(String nombreVariable) {
-        OptionalInt puerto = interpretarPuerto(obtenerValorObligatorio(nombreVariable));
-        if (!puerto.isPresent()) {
-            throw new IllegalStateException("Puerto inválido: " + nombreVariable);
+        ResultadoOperacion<Integer> puerto = interpretarPuerto(obtenerValorObligatorio(nombreVariable));
+        if (!puerto.esAceptado()) {
+            throw new ConfiguracionInvalidaException("Puerto inválido: " + nombreVariable);
         }
-        return puerto.getAsInt();
+        return puerto.obtenerValor();
     }
 
-    public static OptionalInt interpretarPuerto(String valor) {
-        OptionalInt puerto = OptionalInt.empty();
+    public static ResultadoOperacion<Integer> interpretarPuerto(String valor) {
+        ResultadoOperacion<Integer> puerto = ResultadoOperacion.rechazado();
         if (valor != null && FORMATO_PUERTO.matcher(valor).matches()) {
             int numeroPuerto = Integer.parseInt(valor);
             if (numeroPuerto > 0 && numeroPuerto <= PUERTO_MAXIMO) {
-                puerto = OptionalInt.of(numeroPuerto);
+                puerto = ResultadoOperacion.aceptado(numeroPuerto);
             }
         }
         return puerto;

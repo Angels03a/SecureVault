@@ -5,20 +5,33 @@
 package securevault.core;
 
 import java.io.IOException;
+import java.net.BindException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.security.GeneralSecurityException;
+import java.sql.SQLException;
 import java.time.Clock;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
+import securevault.common.configuracion.ConfiguracionInvalidaException;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.ConfiguracionTls;
+import securevault.common.transport.DiagnosticoArranque;
+import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.ServidorAcotado;
 import securevault.common.transport.TlsTransport;
-import securevault.core.seguridad.RegistroNoncesMemoria;
+import securevault.core.persistencia.ConexionesMysql;
+import securevault.core.persistencia.RegistroIvJdbc;
+import securevault.core.persistencia.RegistroNoncesJdbc;
+import securevault.core.seguridad.CifradoReposo;
 
 public final class CoreMain {
     private static final Logger REGISTRO = Logger.getLogger(CoreMain.class.getName());
-    private static final int CAPACIDAD_NONCES = 16384;
 
     private CoreMain() {
     }
@@ -26,20 +39,58 @@ public final class CoreMain {
     public static void main(String[] args) {
         try {
             iniciar();
-        } catch (IOException | GeneralSecurityException | IllegalArgumentException | IllegalStateException excepcion) {
-            REGISTRO.severe("No se pudo iniciar o mantener el Core de forma segura");
-            System.exit(1);
+        } catch (BindException excepcion) {
+            registrarFallo("Puerto de escucha ocupado o direccion local no disponible", excepcion);
+        } catch (SSLHandshakeException excepcion) {
+            registrarFallo("Negociacion TLS rechazada", excepcion);
+        } catch (SSLException excepcion) {
+            registrarFallo("Fallo de configuracion o transporte TLS", excepcion);
+        } catch (IOException excepcion) {
+            registrarFallo(DiagnosticoArranque.describirEntradaSalida(excepcion), excepcion);
+        } catch (GeneralSecurityException excepcion) {
+            registrarFallo(DiagnosticoArranque.describirCriptografia(excepcion), excepcion);
+        } catch (SQLException excepcion) {
+            registrarFallo(ConexionesMysql.describirFallo(excepcion) + " (codigo "
+                    + excepcion.getErrorCode() + ")", excepcion);
+        } catch (ConfiguracionInvalidaException excepcion) {
+            // Solo esta excepcion propia contiene mensajes de configuracion controlados.
+            registrarFallo(excepcion.getMessage(), excepcion);
+        } catch (IllegalArgumentException excepcion) {
+            registrarFallo("Parametro de configuracion invalido", excepcion);
+        } catch (RuntimeException excepcion) {
+            registrarFallo("Fallo inesperado de ejecucion", excepcion);
         }
     }
 
-    private static void iniciar() throws IOException, GeneralSecurityException {
+    private static void registrarFallo(String motivo, Exception excepcion) {
+        REGISTRO.severe("Core: " + motivo + " (" + excepcion.getClass().getSimpleName() + ")");
+        System.exit(1);
+    }
+
+    private static void iniciar() throws IOException, GeneralSecurityException, SQLException {
         TlsTransport transporte = TlsTransport.mutualServer(ConfiguracionTls.identidad(
                 "SV_CORE_TLS_KEYSTORE", "SV_CORE_TLS_PASSWORD"), ConfiguracionTls.ruta("SV_PROXY_MTLS_CERT"));
-        RegistroNoncesMemoria nonces = new RegistroNoncesMemoria(Clock.systemUTC(), CAPACIDAD_NONCES);
+        ConexionesMysql conexiones = ConexionesMysql.cargar();
+        conexiones.verificar();
+        // Valida el material AES antes de escuchar; los casos de uso se integran despues.
+        CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
+        RegistroNoncesJdbc nonces = new RegistroNoncesJdbc(conexiones, Clock.systemUTC());
         ReceptorSolicitudes receptor = new ReceptorSolicitudes(AutenticadorM2m.cargar(), nonces);
-        ServidorAcotado servidor = new ServidorAcotado(transporte, direccion -> direccion.isLoopbackAddress(),
-                (conexion, plazo, temporizador) -> receptor.procesar(conexion));
-        REGISTRO.warning("Registro de nonces provisional en memoria; operaciones de negocio deshabilitadas");
+        Predicate<InetAddress> admision = new Predicate<InetAddress>() {
+            @Override
+            public boolean test(InetAddress direccion) {
+                return direccion.isLoopbackAddress();
+            }
+        };
+        ServidorAcotado.Procesador procesador = new ServidorAcotado.Procesador() {
+            @Override
+            public boolean procesar(SSLSocket conexion, PlazoConexion plazo,
+                    ScheduledThreadPoolExecutor temporizador) throws IOException, GeneralSecurityException {
+                return receptor.procesar(conexion);
+            }
+        };
+        ServidorAcotado servidor = new ServidorAcotado(transporte, admision, procesador);
+        REGISTRO.warning("Registro de nonces persistente; operaciones de negocio deshabilitadas");
         servidor.escuchar(new InetSocketAddress("127.0.0.1",
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_CORE_PORT")));
     }

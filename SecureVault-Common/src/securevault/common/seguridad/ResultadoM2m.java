@@ -1,7 +1,7 @@
 package securevault.common.seguridad;
 
 import java.util.Arrays;
-import java.util.Optional;
+import securevault.common.protocolo.ResultadoOperacion;
 
 public final class ResultadoM2m implements AutoCloseable {
     public enum Estado {
@@ -28,10 +28,10 @@ public final class ResultadoM2m implements AutoCloseable {
         return estado;
     }
 
-    public Optional<byte[]> extraerCuerpo() {
+    public ResultadoOperacion<byte[]> extraerCuerpo() {
         byte[] transferido = cuerpo;
         cuerpo = null;
-        return Optional.ofNullable(transferido);
+        return ResultadoOperacion.desdeTransferencia(transferido);
     }
 
     @Override

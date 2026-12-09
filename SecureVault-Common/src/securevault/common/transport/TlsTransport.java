@@ -1,5 +1,6 @@
 package securevault.common.transport;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
@@ -9,6 +10,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -94,10 +96,10 @@ public final class TlsTransport {
             TlsIdentity.validateCertificate(certificate);
             List<String> purposes = certificate.getExtendedKeyUsage();
             if (purposes == null || !purposes.contains(purpose)) {
-                throw new GeneralSecurityException("Propósito de certificado TLS inválido");
+                throw new CertificateException("Propósito de certificado TLS inválido");
             }
             if (input.read() != -1) {
-                throw new GeneralSecurityException("Se requiere un certificado final exclusivo");
+                throw new CertificateException("Se requiere un certificado final exclusivo");
             }
         }
         return certificate;
@@ -121,7 +123,6 @@ public final class TlsTransport {
     public SSLSocket connect(InetSocketAddress address, Socket connection, ScheduledExecutorService temporizador)
             throws IOException, GeneralSecurityException {
         SSLSocket securedSocket = null;
-        boolean isReady = false;
         try {
             if (isServer) {
                 throw new IllegalStateException("Transporte configurado como servidor");
@@ -132,15 +133,13 @@ public final class TlsTransport {
                     connection, address.getHostString(), address.getPort(), true);
             configureSocket(securedSocket, true);
             autenticarConPlazo(securedSocket, connection, temporizador);
-            isReady = true;
-        } finally {
-            if (!isReady) {
-                if (securedSocket != null) {
-                    securedSocket.close();
-                } else {
-                    connection.close();
-                }
+        } catch (IOException | GeneralSecurityException | RuntimeException excepcion) {
+            if (securedSocket != null) {
+                cerrarTrasFallo(securedSocket, excepcion);
+            } else {
+                cerrarTrasFallo(connection, excepcion);
             }
+            throw excepcion;
         }
         return securedSocket;
     }
@@ -160,7 +159,7 @@ public final class TlsTransport {
             }
         }
         if (!hasExpectedType) {
-            throw new GeneralSecurityException("Certificado sin SAN adecuado al destino");
+            throw new CertificateException("Certificado sin SAN adecuado al destino");
         }
     }
 
@@ -169,17 +168,14 @@ public final class TlsTransport {
             throw new IllegalStateException("Transporte configurado como cliente");
         }
         SSLServerSocket listener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
-        boolean isReady = false;
         try {
             listener.setEnabledProtocols(new String[]{TLS_VERSION});
             listener.setEnabledCipherSuites(selectSuites(listener.getSupportedCipherSuites()));
             listener.setNeedClientAuth(expectedPeer != null);
             listener.bind(address, LISTEN_BACKLOG);
-            isReady = true;
-        } finally {
-            if (!isReady) {
-                listener.close();
-            }
+        } catch (IOException | RuntimeException excepcion) {
+            cerrarTrasFallo(listener, excepcion);
+            throw excepcion;
         }
         return listener;
     }
@@ -192,14 +188,11 @@ public final class TlsTransport {
             throw new IllegalStateException("Transporte configurado como cliente");
         }
         SSLSocket securedSocket = (SSLSocket) listener.accept();
-        boolean isReady = false;
         try {
             autenticarAceptado(securedSocket, null);
-            isReady = true;
-        } finally {
-            if (!isReady) {
-                securedSocket.close();
-            }
+        } catch (IOException | GeneralSecurityException | RuntimeException excepcion) {
+            cerrarTrasFallo(securedSocket, excepcion);
+            throw excepcion;
         }
         return securedSocket;
     }
@@ -218,7 +211,12 @@ public final class TlsTransport {
             throws IOException, GeneralSecurityException {
         ScheduledFuture<?> vencimiento = null;
         if (temporizador != null) {
-            vencimiento = temporizador.schedule(() -> PlazoConexion.cerrarSocket(conexion),
+            vencimiento = temporizador.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    PlazoConexion.cerrarSocket(conexion);
+                }
+            },
                     HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
         try {
@@ -226,6 +224,17 @@ public final class TlsTransport {
         } finally {
             if (vencimiento != null) {
                 vencimiento.cancel(false);
+            }
+        }
+    }
+
+    /** El cierre de un recurso no debe sustituir la excepcion que causo el fallo. */
+    private static void cerrarTrasFallo(Closeable recurso, Exception causa) {
+        try {
+            recurso.close();
+        } catch (IOException | RuntimeException falloCierre) {
+            if (causa != falloCierre) {
+                causa.addSuppressed(falloCierre);
             }
         }
     }

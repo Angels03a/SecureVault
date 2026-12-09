@@ -1,0 +1,50 @@
+param([switch]$SoloCifrado)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
+$java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+$javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
+if (-not (Test-Path $java -PathType Leaf) -or -not (Test-Path $javac -PathType Leaf)) {
+    throw 'No se encontro un JDK completo en JAVA_HOME.'
+}
+try {
+    $ErrorActionPreference = 'Continue'
+    $version = (& $javac -version 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch 'javac 1\.8\.0') { throw 'Se requiere JDK 8.' }
+} finally { $ErrorActionPreference = 'Stop' }
+$driver = $env:SV_DB_DRIVER_JAR
+if (-not $SoloCifrado) {
+    if ($env:SV_DB_SCHEMA -ne 'securevault_pruebas' -or $env:SV_DB_USER -ne 'sv_core_prueba') {
+        throw 'Configure el esquema y cuenta de pruebas aislados.'
+    }
+    if (-not $driver -or -not (Test-Path -LiteralPath $driver -PathType Leaf) -or
+        (Split-Path -Leaf $driver) -ne 'mysql-connector-j-26.10.0.jar') {
+        throw 'SV_DB_DRIVER_JAR debe apuntar al conector JDBC externo.'
+    }
+}
+$output = Join-Path ([System.IO.Path]::GetTempPath()) ('SecureVault-Persistencia-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $output | Out-Null
+try {
+    $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
+    $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
+    $sources += Join-Path $root 'tests\securevault\pruebas\PruebasCifradoReposo.java'
+    $sources += Join-Path $root 'tests\securevault\pruebas\PruebasPersistencia.java'
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
+    if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de persistencia.' }
+    & $java -cp $output securevault.pruebas.PruebasCifradoReposo
+    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas AES-GCM.' }
+    & $java -cp $output securevault.pruebas.PruebasPersistencia diagnostico
+    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de diagnostico JDBC.' }
+    if (-not $SoloCifrado) {
+        & $java -cp "$output;$driver" securevault.pruebas.PruebasPersistencia
+        if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas JDBC.' }
+        $claveAnterior = $env:SV_DB_PASSWORD
+        try {
+            $env:SV_DB_PASSWORD = [Guid]::NewGuid().ToString('N')
+            & $java -cp "$output;$driver" securevault.pruebas.PruebasPersistencia fallo
+            if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de rechazo JDBC.' }
+        } finally { $env:SV_DB_PASSWORD = $claveAnterior }
+    }
+} finally {
+    if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
+}

@@ -44,6 +44,9 @@ public final class PruebasProtocolo {
         esExitoso_codigosRespuesta_soloOkEsExitoso();
         interpretarPuerto_limitesValidos_acepta();
         interpretarPuerto_valoresInvalidos_rechaza();
+        resultadoOperacion_aceptado_conservaEstadoYValor();
+        resultadoOperacion_rechazado_noExponeValor();
+        resultadoOperacion_fallido_distingueFallo();
         LOGGER.info("Pruebas aprobadas: " + pruebasAprobadas);
     }
 
@@ -71,9 +74,9 @@ public final class PruebasProtocolo {
     private void leerTrama_contenidoValido_transfiereUnaVez() throws IOException {
         byte[] contenido = {0, 1, 2};
         try (ResultadoLecturaTrama trama = leerTramaDePrueba(contenido.length, contenido)) {
-            byte[] contenidoRecibido = trama.extraerContenido().orElseThrow(AssertionError::new);
+            byte[] contenidoRecibido = trama.extraerContenido().obtenerValor();
             comprobar(trama.obtenerEstado() == Estado.ACEPTADA && Arrays.equals(contenido, contenidoRecibido)
-                    && !trama.extraerContenido().isPresent(), "leerTrama_contenidoValido_transfiereUnaVez");
+                    && !trama.extraerContenido().esAceptado(), "leerTrama_contenidoValido_transfiereUnaVez");
             Arrays.fill(contenidoRecibido, (byte) 0);
         }
     }
@@ -91,7 +94,7 @@ public final class PruebasProtocolo {
         boolean seEscribio = codificadorCliente.escribirTrama(salida, contenidoMaximo);
         try (ResultadoLecturaTrama trama = codificadorCliente.leerTrama(
                 new ByteArrayInputStream(salida.toByteArray()))) {
-            byte[] contenidoRecibido = trama.extraerContenido().orElseThrow(AssertionError::new);
+            byte[] contenidoRecibido = trama.extraerContenido().obtenerValor();
             comprobar(seEscribio && trama.obtenerEstado() == Estado.ACEPTADA
                     && contenidoRecibido.length == contenidoMaximo.length
                     && !codificadorCliente.escribirTrama(salida, new byte[contenidoMaximo.length + 1]),
@@ -103,7 +106,7 @@ public final class PruebasProtocolo {
     private void leerTrama_longitudExcesiva_rechazaAntesDeLeer() throws IOException {
         InputStream entrada = new ByteArrayInputStream(new byte[]{0, 0, 0, 9, 42});
         try (ResultadoLecturaTrama trama = codificador.leerTrama(entrada)) {
-            comprobar(trama.obtenerEstado() == Estado.LONGITUD_INVALIDA && !trama.extraerContenido().isPresent()
+            comprobar(trama.obtenerEstado() == Estado.LONGITUD_INVALIDA && !trama.extraerContenido().esAceptado()
                     && entrada.read() == 42, "leerTrama_longitudExcesiva_rechazaAntesDeLeer");
         }
     }
@@ -119,14 +122,14 @@ public final class PruebasProtocolo {
 
     private void leerTrama_flujoVacio_informaFin() throws IOException {
         try (ResultadoLecturaTrama trama = codificador.leerTrama(new ByteArrayInputStream(new byte[0]))) {
-            comprobar(trama.obtenerEstado() == Estado.FIN_FLUJO && !trama.extraerContenido().isPresent(),
+            comprobar(trama.obtenerEstado() == Estado.FIN_FLUJO && !trama.extraerContenido().esAceptado(),
                     "leerTrama_flujoVacio_informaFin");
         }
     }
 
     private void leerTrama_encabezadoParcial_informaIncompleta() throws IOException {
         try (ResultadoLecturaTrama trama = codificador.leerTrama(new ByteArrayInputStream(new byte[]{0, 0}))) {
-            comprobar(trama.obtenerEstado() == Estado.INCOMPLETA && !trama.extraerContenido().isPresent(),
+            comprobar(trama.obtenerEstado() == Estado.INCOMPLETA && !trama.extraerContenido().esAceptado(),
                     "leerTrama_encabezadoParcial_informaIncompleta");
         }
     }
@@ -140,7 +143,7 @@ public final class PruebasProtocolo {
         ResultadoLecturaTrama trama = leerTramaDePrueba(1, new byte[]{7});
         trama.close();
         trama.close();
-        comprobar(!trama.extraerContenido().isPresent(), "leerTrama_resultadoCerrado_noExponeContenido");
+        comprobar(!trama.extraerContenido().esAceptado(), "leerTrama_resultadoCerrado_noExponeContenido");
     }
 
     private void leerTrama_dosTramas_conservaSiguiente() throws IOException {
@@ -150,8 +153,8 @@ public final class PruebasProtocolo {
         ByteArrayInputStream entrada = new ByteArrayInputStream(salida.toByteArray());
         try (ResultadoLecturaTrama primeraTrama = codificador.leerTrama(entrada);
                 ResultadoLecturaTrama segundaTrama = codificador.leerTrama(entrada)) {
-            byte[] primerContenido = primeraTrama.extraerContenido().orElseThrow(AssertionError::new);
-            byte[] segundoContenido = segundaTrama.extraerContenido().orElseThrow(AssertionError::new);
+            byte[] primerContenido = primeraTrama.extraerContenido().obtenerValor();
+            byte[] segundoContenido = segundaTrama.extraerContenido().obtenerValor();
             comprobar(primeraTrama.obtenerEstado() == Estado.ACEPTADA && segundaTrama.obtenerEstado() == Estado.ACEPTADA
                     && primerContenido[0] == 1 && segundoContenido[0] == 2 && entrada.available() == 0,
                     "leerTrama_dosTramas_conservaSiguiente");
@@ -177,23 +180,24 @@ public final class PruebasProtocolo {
     private void decodificar_unicodeValido_conservaCaracteres() {
         String texto = "México \uD83D\uDD12";
         char[] textoDecodificado = DecodificadorUtf8.decodificar(texto.getBytes(StandardCharsets.UTF_8))
-                .orElseThrow(AssertionError::new);
+                .obtenerValor();
         comprobar(Arrays.equals(textoDecodificado, texto.toCharArray()),
                 "decodificar_unicodeValido_conservaCaracteres");
         Arrays.fill(textoDecodificado, '\0');
     }
 
     private void decodificar_utf8Invalido_rechaza() {
-        comprobar(!DecodificadorUtf8.decodificar(new byte[]{(byte) 0xC0, (byte) 0xAF}).isPresent()
-                && !DecodificadorUtf8.decodificar(new byte[]{(byte) 0xE2, (byte) 0x82}).isPresent()
-                && !DecodificadorUtf8.decodificar(new byte[]{(byte) 0xED, (byte) 0xA0, (byte) 0x80}).isPresent()
-                && !DecodificadorUtf8.decodificar(null).isPresent(), "decodificar_utf8Invalido_rechaza");
+        comprobar(!DecodificadorUtf8.decodificar(new byte[]{(byte) 0xC0, (byte) 0xAF}).esAceptado()
+                && !DecodificadorUtf8.decodificar(new byte[]{(byte) 0xE2, (byte) 0x82}).esAceptado()
+                && !DecodificadorUtf8.decodificar(new byte[]{(byte) 0xED, (byte) 0xA0, (byte) 0x80}).esAceptado()
+                && !DecodificadorUtf8.decodificar(null).esAceptado(), "decodificar_utf8Invalido_rechaza");
     }
 
     private void interpretarAccion_accionDesconocida_rechaza() {
-        comprobar(!AccionProtocolo.interpretarAccion("login").isPresent()
-                && !AccionProtocolo.interpretarAccion("DELETE_ORDER").isPresent()
-                && !AccionProtocolo.interpretarAccion(null).isPresent(), "interpretarAccion_accionDesconocida_rechaza");
+        comprobar(!AccionProtocolo.interpretarAccion("login").esAceptado()
+                && !AccionProtocolo.interpretarAccion("DELETE_ORDER").esAceptado()
+                && !AccionProtocolo.interpretarAccion(null).esAceptado(),
+                "interpretarAccion_accionDesconocida_rechaza");
     }
 
     private void requiereToken_accionesConocidas_soloLoginYMfaSonPublicas() {
@@ -201,7 +205,7 @@ public final class PruebasProtocolo {
         for (AccionProtocolo accion : AccionProtocolo.values()) {
             boolean esPublica = accion == AccionProtocolo.LOGIN || accion == AccionProtocolo.MFA_VERIFY;
             esCorrecto = esCorrecto && accion.requiereToken() != esPublica
-                    && AccionProtocolo.interpretarAccion(accion.name()).orElse(null) == accion;
+                    && AccionProtocolo.interpretarAccion(accion.name()).obtenerValor() == accion;
         }
         comprobar(esCorrecto, "requiereToken_accionesConocidas_soloLoginYMfaSonPublicas");
     }
@@ -215,8 +219,8 @@ public final class PruebasProtocolo {
     }
 
     private void interpretarPuerto_limitesValidos_acepta() {
-        comprobar(ConfiguracionEntorno.interpretarPuerto("1").orElse(0) == 1
-                && ConfiguracionEntorno.interpretarPuerto("65535").orElse(0) == 65535,
+        comprobar(ConfiguracionEntorno.interpretarPuerto("1").obtenerValor() == 1
+                && ConfiguracionEntorno.interpretarPuerto("65535").obtenerValor() == 65535,
                 "interpretarPuerto_limitesValidos_acepta");
     }
 
@@ -224,9 +228,33 @@ public final class PruebasProtocolo {
         String[] puertosInvalidos = {null, "", "0", "65536", "-1", " 8443", "8443 ", "8443x", "999999"};
         boolean rechazoTodos = true;
         for (String puertoInvalido : puertosInvalidos) {
-            rechazoTodos = rechazoTodos && !ConfiguracionEntorno.interpretarPuerto(puertoInvalido).isPresent();
+            rechazoTodos = rechazoTodos && !ConfiguracionEntorno.interpretarPuerto(puertoInvalido).esAceptado();
         }
         comprobar(rechazoTodos, "interpretarPuerto_valoresInvalidos_rechaza");
+    }
+
+    private void resultadoOperacion_aceptado_conservaEstadoYValor() {
+        ResultadoOperacion<String> aceptado = ResultadoOperacion.aceptado("prueba");
+        comprobar(aceptado.esAceptado() && aceptado.obtenerEstado() == ResultadoOperacion.Estado.ACEPTADO
+                && "prueba".equals(aceptado.obtenerValor()), "resultado aceptado explicito");
+    }
+
+    private void resultadoOperacion_rechazado_noExponeValor() {
+        ResultadoOperacion<String> rechazado = ResultadoOperacion.rechazado();
+        boolean accesoRechazado = false;
+        try {
+            rechazado.obtenerValor();
+        } catch (IllegalStateException excepcion) {
+            accesoRechazado = true;
+        }
+        comprobar(!rechazado.esAceptado() && accesoRechazado
+                && rechazado.obtenerEstado() == ResultadoOperacion.Estado.RECHAZADO, "rechazo sin valor");
+    }
+
+    private void resultadoOperacion_fallido_distingueFallo() {
+        ResultadoOperacion<String> fallo = ResultadoOperacion.fallido(ResultadoOperacion.Estado.FALLO_SEGURIDAD);
+        comprobar(!fallo.esAceptado() && fallo.obtenerEstado() == ResultadoOperacion.Estado.FALLO_SEGURIDAD,
+                "fallo de seguridad distinto de rechazo de entrada");
     }
 
     private ResultadoLecturaTrama leerTramaDePrueba(int longitud, byte[] contenido) throws IOException {
@@ -239,7 +267,7 @@ public final class PruebasProtocolo {
 
     private void comprobarEstado(ResultadoLecturaTrama trama, Estado estadoEsperado, String nombrePrueba) {
         try (ResultadoLecturaTrama tramaPropia = trama) {
-            comprobar(tramaPropia.obtenerEstado() == estadoEsperado && !tramaPropia.extraerContenido().isPresent(),
+            comprobar(tramaPropia.obtenerEstado() == estadoEsperado && !tramaPropia.extraerContenido().esAceptado(),
                     nombrePrueba);
         }
     }

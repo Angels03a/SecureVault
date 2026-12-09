@@ -1,6 +1,5 @@
 package securevault.common.protocolo;
 
-import java.util.Optional;
 
 public enum AccionProtocolo {
     // Estos nombres son valores del contrato de comunicación; no deben traducirse.
@@ -24,11 +23,11 @@ public enum AccionProtocolo {
         return requiereToken;
     }
 
-    public static Optional<AccionProtocolo> interpretarAccion(String nombreEnProtocolo) {
-        Optional<AccionProtocolo> accion = Optional.empty();
+    public static ResultadoOperacion<AccionProtocolo> interpretarAccion(String nombreEnProtocolo) {
+        ResultadoOperacion<AccionProtocolo> accion = ResultadoOperacion.rechazado();
         for (AccionProtocolo accionCandidata : values()) {
             if (accionCandidata.name().equals(nombreEnProtocolo)) {
-                accion = Optional.of(accionCandidata);
+                accion = ResultadoOperacion.aceptado(accionCandidata);
             }
         }
         return accion;

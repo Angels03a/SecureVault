@@ -5,12 +5,23 @@
 package securevault.proxy;
 
 import java.io.IOException;
+import java.net.BindException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.security.GeneralSecurityException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
+import securevault.common.configuracion.ConfiguracionInvalidaException;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.ConfiguracionTls;
+import securevault.common.transport.DiagnosticoArranque;
+import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.ServidorAcotado;
 import securevault.common.transport.TlsTransport;
 import securevault.proxy.seguridad.LimitadorIp;
@@ -24,10 +35,29 @@ public final class ProxyMain {
     public static void main(String[] args) {
         try {
             iniciar();
-        } catch (IOException | GeneralSecurityException | IllegalArgumentException | IllegalStateException excepcion) {
-            REGISTRO.severe("No se pudo iniciar o mantener el Proxy de forma segura");
-            System.exit(1);
+        } catch (BindException excepcion) {
+            registrarFallo("Puerto de escucha ocupado o direccion local no disponible", excepcion);
+        } catch (SSLHandshakeException excepcion) {
+            registrarFallo("Negociacion TLS rechazada", excepcion);
+        } catch (SSLException excepcion) {
+            registrarFallo("Fallo de configuracion o transporte TLS", excepcion);
+        } catch (IOException excepcion) {
+            registrarFallo(DiagnosticoArranque.describirEntradaSalida(excepcion), excepcion);
+        } catch (GeneralSecurityException excepcion) {
+            registrarFallo(DiagnosticoArranque.describirCriptografia(excepcion), excepcion);
+        } catch (ConfiguracionInvalidaException excepcion) {
+            // Solo esta excepcion propia contiene mensajes de configuracion controlados.
+            registrarFallo(excepcion.getMessage(), excepcion);
+        } catch (IllegalArgumentException excepcion) {
+            registrarFallo("Parametro de configuracion invalido", excepcion);
+        } catch (RuntimeException excepcion) {
+            registrarFallo("Fallo inesperado de ejecucion", excepcion);
         }
+    }
+
+    private static void registrarFallo(String motivo, Exception excepcion) {
+        REGISTRO.severe("Proxy: " + motivo + " (" + excepcion.getClass().getSimpleName() + ")");
+        System.exit(1);
     }
 
     private static void iniciar() throws IOException, GeneralSecurityException {
@@ -38,8 +68,27 @@ public final class ProxyMain {
         InetSocketAddress destino = new InetSocketAddress("127.0.0.1",
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_CORE_PORT"));
         ReenviadorSolicitudes reenviador = new ReenviadorSolicitudes(salida, destino, AutenticadorM2m.cargar());
-        LimitadorIp limitador = new LimitadorIp(System::nanoTime);
-        ServidorAcotado servidor = new ServidorAcotado(entrada, limitador::admitir, reenviador::procesar);
+        LongSupplier reloj = new LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return System.nanoTime();
+            }
+        };
+        LimitadorIp limitador = new LimitadorIp(reloj);
+        Predicate<InetAddress> admision = new Predicate<InetAddress>() {
+            @Override
+            public boolean test(InetAddress direccion) {
+                return limitador.admitir(direccion);
+            }
+        };
+        ServidorAcotado.Procesador procesador = new ServidorAcotado.Procesador() {
+            @Override
+            public boolean procesar(SSLSocket conexion, PlazoConexion plazo,
+                    ScheduledThreadPoolExecutor temporizador) throws IOException, GeneralSecurityException {
+                return reenviador.procesar(conexion, plazo, temporizador);
+            }
+        };
+        ServidorAcotado servidor = new ServidorAcotado(entrada, admision, procesador);
         servidor.escuchar(new InetSocketAddress(ConfiguracionEntorno.obtenerValorObligatorio("SV_PROXY_BIND"),
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_PROXY_PORT")));
     }

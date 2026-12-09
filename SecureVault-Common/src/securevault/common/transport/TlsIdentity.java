@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.KeyStoreException;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Arrays;
@@ -45,11 +47,11 @@ public final class TlsIdentity {
     private static void validateStore(KeyStore store) throws GeneralSecurityException {
         Enumeration<String> aliases = store.aliases();
         if (store.size() != 1 || !aliases.hasMoreElements()) {
-            throw new GeneralSecurityException("Se requiere una identidad TLS exclusiva");
+            throw new KeyStoreException("Se requiere una identidad TLS exclusiva");
         }
         String alias = aliases.nextElement();
         if (!store.isKeyEntry(alias) || !(store.getCertificate(alias) instanceof X509Certificate)) {
-            throw new GeneralSecurityException("Identidad TLS inválida");
+            throw new KeyStoreException("Identidad TLS inválida");
         }
         X509Certificate certificate = (X509Certificate) store.getCertificate(alias);
         validateCertificate(certificate);
@@ -58,11 +60,11 @@ public final class TlsIdentity {
     static void validateCertificate(X509Certificate certificate) throws GeneralSecurityException {
         certificate.checkValidity();
         if (!(certificate.getPublicKey() instanceof RSAPublicKey) || certificate.getBasicConstraints() >= 0) {
-            throw new GeneralSecurityException("Se requiere certificado final RSA");
+            throw new CertificateException("Se requiere certificado final RSA");
         }
         RSAPublicKey publicKey = (RSAPublicKey) certificate.getPublicKey();
         if (publicKey.getModulus().bitLength() < 2048) {
-            throw new GeneralSecurityException("Longitud de clave RSA insuficiente");
+            throw new CertificateException("Longitud de clave RSA insuficiente");
         }
     }
 

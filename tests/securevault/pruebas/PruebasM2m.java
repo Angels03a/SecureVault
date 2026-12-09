@@ -1,6 +1,7 @@
 package securevault.pruebas;
 
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -9,18 +10,22 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.logging.Logger;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.seguridad.ResultadoM2m;
 import securevault.common.seguridad.ResultadoM2m.Estado;
+import securevault.common.seguridad.ResultadoM2m;
 import securevault.core.seguridad.RegistroNoncesMemoria;
 import securevault.proxy.seguridad.LimitadorIp;
 
@@ -41,11 +46,15 @@ public final class PruebasM2m {
         autenticador = new AutenticadorM2m("prueba", clave, reloj);
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args)
+            throws GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException,
+            UnknownHostException {
         new PruebasM2m().ejecutar();
     }
 
-    private void ejecutar() throws Exception {
+    private void ejecutar()
+            throws GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException,
+            UnknownHostException {
         verificar_vectorExterno_acepta();
         verificar_sobreValido_transfiereUnaVez();
         verificar_manipulacion_rechaza();
@@ -70,24 +79,24 @@ public final class PruebasM2m {
         }
         try (ResultadoM2m resultado = autenticador.verificar(sobre, registro())) {
             comprobar(resultado.obtenerEstado() == Estado.ACEPTADO
-                    && Arrays.equals(resultado.extraerCuerpo().get(), new byte[]{'{', '}'}), "vector externo");
+                    && Arrays.equals(resultado.extraerCuerpo().obtenerValor(), new byte[]{'{', '}'}), "vector externo");
         }
     }
 
     private void verificar_sobreValido_transfiereUnaVez() throws GeneralSecurityException {
-        byte[] sobre = autenticador.firmar(CUERPO);
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         RegistroNoncesMemoria registro = registro();
         try (ResultadoM2m resultado = autenticador.verificar(sobre, registro)) {
             comprobar(resultado.obtenerEstado() == Estado.ACEPTADO
-                    && Arrays.equals(CUERPO, resultado.extraerCuerpo().get())
-                    && !resultado.extraerCuerpo().isPresent(), "cuerpo exacto y transferencia unica");
+                    && Arrays.equals(CUERPO, resultado.extraerCuerpo().obtenerValor())
+                    && !resultado.extraerCuerpo().esAceptado(), "cuerpo exacto y transferencia unica");
         }
         comprobar(estado(sobre, registro) == Estado.NONCE_RECHAZADO, "replay secuencial");
-        comprobar(estado(autenticador.firmar(CUERPO), registro) == Estado.ACEPTADO, "nuevo nonce");
+        comprobar(estado(autenticador.crearSobreAutenticado(CUERPO), registro) == Estado.ACEPTADO, "nuevo nonce");
     }
 
     private void verificar_manipulacion_rechaza() throws GeneralSecurityException {
-        byte[] sobre = autenticador.firmar(CUERPO);
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         RegistroNoncesMemoria registro = registro();
         int[] posiciones = {sobre.length - 1, sobre.length - 33, 40};
         for (int posicion : posiciones) {
@@ -99,7 +108,7 @@ public final class PruebasM2m {
     }
 
     private void verificar_formatosInvalidos_rechaza() throws GeneralSecurityException {
-        byte[] sobre = autenticador.firmar(CUERPO);
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         comprobar(estado(Arrays.copyOf(sobre, sobre.length - 1), registro()) == Estado.FORMATO_INVALIDO,
                 "sobre truncado");
         comprobar(estado(Arrays.copyOf(sobre, sobre.length + 1), registro()) == Estado.FORMATO_INVALIDO,
@@ -110,18 +119,20 @@ public final class PruebasM2m {
         comprobar(estado(new byte[LimitesProtocolo.MAX_BYTES_TRAMA_M2M + 1], registro()) == Estado.FORMATO_INVALIDO,
                 "limite exterior");
         byte[] maximo = new byte[LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE];
-        comprobar(estado(autenticador.firmar(maximo), registro()) == Estado.ACEPTADO, "cuerpo maximo");
+        comprobar(estado(autenticador.crearSobreAutenticado(maximo), registro()) == Estado.ACEPTADO, "cuerpo maximo");
     }
 
     private void verificar_identidadOClaveIncorrecta_rechaza() throws GeneralSecurityException {
         AutenticadorM2m otro = new AutenticadorM2m("otro", clave, reloj);
         AutenticadorM2m claveIncorrecta = new AutenticadorM2m("prueba", new byte[32], reloj);
-        comprobar(estado(otro.firmar(CUERPO), registro()) == Estado.IDENTIDAD_INVALIDA, "AKID desconocido");
-        comprobar(estado(claveIncorrecta.firmar(CUERPO), registro()) == Estado.MAC_INVALIDO, "PSK incorrecta");
+        comprobar(estado(otro.crearSobreAutenticado(CUERPO), registro()) == Estado.IDENTIDAD_INVALIDA,
+                "AKID desconocido");
+        comprobar(estado(claveIncorrecta.crearSobreAutenticado(CUERPO), registro()) == Estado.MAC_INVALIDO,
+                "PSK incorrecta");
     }
 
     private void verificar_ventana_respetaFronteras() throws GeneralSecurityException {
-        byte[] sobre = autenticador.firmar(CUERPO);
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         reloj.segundos.set(1060);
         comprobar(estado(sobre, registro()) == Estado.ACEPTADO, "pasado 60 segundos");
         reloj.segundos.set(1061);
@@ -133,14 +144,22 @@ public final class PruebasM2m {
         reloj.segundos.set(1000);
     }
 
-    private void verificar_replayConcurrente_aceptaUnaVez() throws Exception {
-        byte[] sobre = autenticador.firmar(CUERPO);
+    private void verificar_replayConcurrente_aceptaUnaVez()
+            throws GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         RegistroNoncesMemoria registro = registro();
         ExecutorService ejecutor = Executors.newFixedThreadPool(2);
         CountDownLatch inicio = new CountDownLatch(1);
         try {
-            Future<Estado> primero = ejecutor.submit(() -> { inicio.await(); return estado(sobre, registro); });
-            Future<Estado> segundo = ejecutor.submit(() -> { inicio.await(); return estado(sobre, registro); });
+            Callable<Estado> tarea = new Callable<Estado>() {
+                @Override
+                public Estado call() throws InterruptedException, GeneralSecurityException {
+                    inicio.await();
+                    return estado(sobre, registro);
+                }
+            };
+            Future<Estado> primero = ejecutor.submit(tarea);
+            Future<Estado> segundo = ejecutor.submit(tarea);
             inicio.countDown();
             Estado primera = primero.get(5, TimeUnit.SECONDS);
             Estado segunda = segundo.get(5, TimeUnit.SECONDS);
@@ -167,12 +186,12 @@ public final class PruebasM2m {
     }
 
     private void interpretar_jsonValido_acepta() {
-        comprobar(SolicitudTransporte.interpretar(CUERPO).isPresent(), "metadatos de login");
+        comprobar(SolicitudTransporte.interpretar(CUERPO).esAceptado(), "metadatos de login");
         comprobar(esJsonValido(RAIZ + "{\"a\":[true,false,-12.3e+2,{},[]],\"b\":\"\\uD83D\\uDD12\"}}"),
                 "sintaxis y pares Unicode validos");
         String protegida = (RAIZ + "{}}").replace("\"LOGIN\"", "\"AUDIT\",\"token\":\"ficticio\"");
         comprobar(esJsonValido(protegida), "token presente en accion protegida");
-        SolicitudTransporte solicitud = SolicitudTransporte.interpretar(CUERPO).get();
+        SolicitudTransporte solicitud = SolicitudTransporte.interpretar(CUERPO).obtenerValor();
         comprobar(solicitud.esRespuestaNoDisponible(solicitud.crearRespuestaNoDisponible()), "correlacion respuesta");
         comprobar(!solicitud.esRespuestaNoDisponible("{}".getBytes(StandardCharsets.UTF_8)), "respuesta incorrecta");
     }
@@ -191,7 +210,8 @@ public final class PruebasM2m {
         for (String invalido : invalidos) {
             comprobar(!esJsonValido(invalido), "JSON invalido numero " + aprobadas);
         }
-        comprobar(!SolicitudTransporte.interpretar(new byte[]{(byte) 0xC0, (byte) 0xAF}).isPresent(), "UTF-8 invalido");
+        comprobar(!SolicitudTransporte.interpretar(new byte[]{(byte) 0xC0, (byte) 0xAF}).esAceptado(),
+                "UTF-8 invalido");
     }
 
     private void interpretar_limites_respetaFronteras() {
@@ -209,14 +229,19 @@ public final class PruebasM2m {
         byte[] control = new byte[LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL + 1];
         Arrays.fill(control, (byte) ' ');
         System.arraycopy(CUERPO, 0, control, 0, CUERPO.length);
-        comprobar(!SolicitudTransporte.interpretar(control).isPresent(), "limite de control excedido");
-        comprobar(SolicitudTransporte.interpretar(Arrays.copyOf(control, control.length - 1)).isPresent(),
+        comprobar(!SolicitudTransporte.interpretar(control).esAceptado(), "limite de control excedido");
+        comprobar(SolicitudTransporte.interpretar(Arrays.copyOf(control, control.length - 1)).esAceptado(),
                 "limite de control exacto");
     }
 
-    private void admitir_rafagaYRecarga_limitaPorIp() throws Exception {
+    private void admitir_rafagaYRecarga_limitaPorIp() throws UnknownHostException {
         AtomicLong nanos = new AtomicLong();
-        LimitadorIp limitador = new LimitadorIp(nanos::get);
+        LimitadorIp limitador = new LimitadorIp(new LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return nanos.get();
+            }
+        });
         InetAddress primera = InetAddress.getByName("127.0.0.1");
         InetAddress segunda = InetAddress.getByName("127.0.0.2");
         for (int indice = 0; indice < 15; indice++) {
@@ -244,7 +269,7 @@ public final class PruebasM2m {
     }
 
     private boolean esJsonValido(String json) {
-        return SolicitudTransporte.interpretar(json.getBytes(StandardCharsets.UTF_8)).isPresent();
+        return SolicitudTransporte.interpretar(json.getBytes(StandardCharsets.UTF_8)).esAceptado();
     }
 
     private void comprobar(boolean condicion, String nombre) {

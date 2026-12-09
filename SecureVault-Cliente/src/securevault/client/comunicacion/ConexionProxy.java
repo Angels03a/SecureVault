@@ -3,16 +3,21 @@ package securevault.client.comunicacion;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
-import java.util.Optional;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.logging.Logger;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.protocolo.CodificadorTramas;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoLecturaTrama;
+import securevault.common.protocolo.ResultadoOperacion.Estado;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.transport.ConfiguracionTls;
 import securevault.common.transport.PlazoConexion;
@@ -20,6 +25,7 @@ import securevault.common.transport.TlsTransport;
 
 /** Transporte inicial para la futura interfaz JavaFX; no realiza autenticacion local. */
 public final class ConexionProxy {
+    private static final Logger REGISTRO = Logger.getLogger(ConexionProxy.class.getName());
     private final TlsTransport transporte;
     private final InetSocketAddress destino;
     private final CodificadorTramas solicitudes = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE);
@@ -38,20 +44,35 @@ public final class ConexionProxy {
     }
 
     /** El consumidor conserva la propiedad del cuerpo y debe borrarlo tras el uso. */
-    public Optional<CodigoRespuesta> enviar(byte[] cuerpo) throws IOException, GeneralSecurityException {
-        Optional<CodigoRespuesta> codigo = Optional.empty();
-        Optional<SolicitudTransporte> solicitud = SolicitudTransporte.interpretar(cuerpo);
-        if (solicitud.isPresent()) {
-            codigo = intercambiar(cuerpo, solicitud.get());
+    public ResultadoOperacion<CodigoRespuesta> enviar(byte[] cuerpo) {
+        ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
+        try {
+            ResultadoOperacion<SolicitudTransporte> solicitud = SolicitudTransporte.interpretar(cuerpo);
+            if (solicitud.esAceptado()) {
+                codigo = intercambiar(cuerpo, solicitud.obtenerValor());
+            }
+        } catch (SocketTimeoutException excepcion) {
+            codigo = ResultadoOperacion.fallido(Estado.TIEMPO_AGOTADO);
+        } catch (SSLHandshakeException excepcion) {
+            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
+        } catch (SSLException excepcion) {
+            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
+        } catch (IOException excepcion) {
+            codigo = ResultadoOperacion.fallido(Estado.FALLO_TRANSPORTE);
+        } catch (GeneralSecurityException excepcion) {
+            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
+        } catch (RuntimeException excepcion) {
+            REGISTRO.severe("Fallo inesperado del transporte: " + excepcion.getClass().getSimpleName());
+            codigo = ResultadoOperacion.fallido(Estado.FALLO_TECNICO);
         }
         return codigo;
     }
 
-    private Optional<CodigoRespuesta> intercambiar(byte[] cuerpo, SolicitudTransporte solicitud)
+    private ResultadoOperacion<CodigoRespuesta> intercambiar(byte[] cuerpo, SolicitudTransporte solicitud)
             throws IOException, GeneralSecurityException {
         ScheduledThreadPoolExecutor temporizador = new ScheduledThreadPoolExecutor(1);
         temporizador.setRemoveOnCancelPolicy(true);
-        Optional<CodigoRespuesta> codigo = Optional.empty();
+        ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
         try (Socket tcp = new Socket(); PlazoConexion plazo = new PlazoConexion(tcp, temporizador)) {
             try (SSLSocket proxy = transporte.connect(destino, tcp, temporizador)) {
                 if (plazo.estaVigente() && solicitudes.escribirTrama(proxy.getOutputStream(), cuerpo)) {
@@ -64,15 +85,16 @@ public final class ConexionProxy {
         return codigo;
     }
 
-    private Optional<CodigoRespuesta> leerRespuesta(SSLSocket proxy, SolicitudTransporte solicitud) throws IOException {
-        Optional<CodigoRespuesta> codigo = Optional.empty();
+    private ResultadoOperacion<CodigoRespuesta> leerRespuesta(SSLSocket proxy, SolicitudTransporte solicitud)
+            throws IOException {
+        ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
         try (ResultadoLecturaTrama trama = respuestas.leerTrama(proxy.getInputStream())) {
-            Optional<byte[]> contenido = trama.extraerContenido();
-            if (contenido.isPresent()) {
-                byte[] respuesta = contenido.get();
+            ResultadoOperacion<byte[]> contenido = trama.extraerContenido();
+            if (contenido.esAceptado()) {
+                byte[] respuesta = contenido.obtenerValor();
                 try {
                     if (solicitud.esRespuestaNoDisponible(respuesta)) {
-                        codigo = Optional.of(CodigoRespuesta.UNAVAILABLE);
+                        codigo = ResultadoOperacion.aceptado(CodigoRespuesta.UNAVAILABLE);
                     }
                 } finally {
                     Arrays.fill(respuesta, (byte) 0);

@@ -1,7 +1,6 @@
 package securevault.common.protocolo;
 
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -28,13 +27,13 @@ final class AnalizadorJson {
         this.entrada = entrada;
     }
 
-    Optional<SolicitudTransporte> interpretarSolicitud() {
+    ResultadoOperacion<SolicitudTransporte> interpretarSolicitud() {
         leerObjeto(1);
         omitirEspacios();
-        Optional<SolicitudTransporte> solicitud = Optional.empty();
+        ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
         if (esValido && posicion == entrada.length && tieneVersion && identificador != null
                 && accion != null && tienePayload && tieneToken == accion.requiereToken()) {
-            solicitud = Optional.of(new SolicitudTransporte(identificador, accion));
+            solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion));
         }
         return solicitud;
     }
@@ -74,9 +73,12 @@ final class AnalizadorJson {
                 }
                 break;
             case "action":
-                Optional<AccionProtocolo> encontrada = AccionProtocolo.interpretarAccion(leerCadena(64));
-                accion = encontrada.orElse(null);
-                esValido = esValido && encontrada.isPresent();
+                ResultadoOperacion<AccionProtocolo> encontrada = AccionProtocolo.interpretarAccion(leerCadena(64));
+                if (encontrada.esAceptado()) {
+                    accion = encontrada.obtenerValor();
+                } else {
+                    esValido = false;
+                }
                 break;
             case "token":
                 leerCadena(0);

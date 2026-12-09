@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -26,6 +27,7 @@ import securevault.common.protocolo.CodificadorTramas;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoLecturaTrama;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.TlsIdentity;
@@ -41,9 +43,11 @@ public final class PruebasRed {
             .getBytes(StandardCharsets.UTF_8);
     private final Path directorio;
     private final String claveTls;
-    private final int puertoCore;
+    private int puertoCore;
     private final int puertoProxy;
     private final byte[] psk = new byte[32];
+    private final byte[] claveReposo = new byte[32];
+    private final String kidReposo = "aes-prueba-" + java.util.UUID.randomUUID().toString();
     private final AutenticadorM2m autenticador;
     private final CodificadorTramas tramas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
     private int aprobadas;
@@ -57,19 +61,24 @@ public final class PruebasRed {
             candidato = reservarPuerto();
         }
         puertoProxy = candidato;
-        new SecureRandom().nextBytes(psk);
+        SecureRandom aleatorio = new SecureRandom();
+        aleatorio.nextBytes(psk);
+        aleatorio.nextBytes(claveReposo);
         autenticador = new AutenticadorM2m(AKID, psk, Clock.systemUTC());
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws IOException, GeneralSecurityException, InterruptedException {
         String claveTls = System.getenv("SV_TLS_TEST_PASSWORD");
+        if (!"securevault_pruebas".equals(System.getenv("SV_DB_SCHEMA"))) {
+            throw new IllegalStateException("Se requiere base de datos de pruebas aislada");
+        }
         if (args.length != 1 || claveTls == null) {
             throw new IllegalArgumentException("Material de prueba TLS requerido");
         }
         new PruebasRed(Paths.get(args[0]), claveTls).ejecutar();
     }
 
-    private void ejecutar() throws Exception {
+    private void ejecutar() throws IOException, GeneralSecurityException, InterruptedException {
         Process core = iniciarProceso(false);
         Process proxy = null;
         try {
@@ -82,26 +91,38 @@ public final class PruebasRed {
             escuchar_colaSaturada_rechazaAntesDeHandshake();
             leer_traficoLento_abortaPorDeadline();
             comprobar(core.isAlive() && proxy.isAlive(), "procesos siguen disponibles");
+            byte[] sobrePersistente = autenticador.crearSobreAutenticado(CUERPO);
+            comprobar(recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente), "sobre previo al reinicio");
+            detener(core);
+            puertoCore = reservarPuerto();
+            core = iniciarProceso(false);
+            esperarEscucha(core, puertoCore);
+            comprobar(!recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente), "replay tras reinicio real");
+            comprobar(recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)),
+                    "Core reiniciado acepta un nonce nuevo");
             REGISTRO.info("Pruebas de red aprobadas: " + aprobadas);
         } finally {
             detener(proxy);
             detener(core);
             Arrays.fill(psk, (byte) 0);
+            Arrays.fill(claveReposo, (byte) 0);
         }
     }
 
-    private void intercambiar_porProxy_devuelveDenegacion() throws Exception {
+    private void intercambiar_porProxy_devuelveDenegacion()
+            throws IOException, GeneralSecurityException {
         ConexionProxy cliente = new ConexionProxy(TlsTransport.client(certificado("proxy-server")),
                 new InetSocketAddress(HOST, puertoProxy));
-        comprobar(cliente.enviar(CUERPO).orElse(null) == CodigoRespuesta.UNAVAILABLE,
+        comprobar(cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE,
                 "Cliente Proxy Core devuelve UNAVAILABLE correlacionado");
-        comprobar(cliente.enviar(CUERPO).orElse(null) == CodigoRespuesta.UNAVAILABLE,
+        comprobar(cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE,
                 "nuevo sobre para mismo requestId sin efecto de negocio");
     }
 
-    private void intercambiar_mtlsYMac_rechazaAtaques() throws Exception {
+    private void intercambiar_mtlsYMac_rechazaAtaques()
+            throws IOException, GeneralSecurityException {
         TlsTransport sinIdentidad = TlsTransport.client(certificado("core-server"));
-        byte[] sobre = autenticador.firmar(CUERPO);
+        byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         comprobar(!recibeRespuesta(sinIdentidad, puertoCore, sobre), "Core exige mTLS");
         TlsTransport identidadAjena = TlsTransport.mutualClient(certificado("core-server"), identidad("outsider"));
         comprobar(!recibeRespuesta(identidadAjena, puertoCore, sobre), "certificado ajeno rechazado");
@@ -114,15 +135,16 @@ public final class PruebasRed {
         comprobar(!recibeRespuesta(autorizado, puertoCore, sobre), "replay exacto rechazado en red");
     }
 
-    private void intercambiar_jsonInvalido_rechaza() throws Exception {
+    private void intercambiar_jsonInvalido_rechaza()
+            throws IOException, GeneralSecurityException {
         byte[] invalido = "{\"version\":1,\"version\":1}".getBytes(StandardCharsets.UTF_8);
         TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
         comprobar(!recibeRespuesta(cliente, puertoProxy, invalido), "Proxy rechaza JSON duplicado");
-        comprobar(!recibeRespuesta(transporteMutuo(), puertoCore, autenticador.firmar(invalido)),
+        comprobar(!recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(invalido)),
                 "Core revalida JSON autenticado por HMAC");
     }
 
-    private void escuchar_colaSaturada_rechazaAntesDeHandshake() throws Exception {
+    private void escuchar_colaSaturada_rechazaAntesDeHandshake() throws IOException, InterruptedException {
         Thread.sleep(250);
         List<Socket> conexiones = new ArrayList<>();
         try {
@@ -156,7 +178,8 @@ public final class PruebasRed {
         }
     }
 
-    private void leer_traficoLento_abortaPorDeadline() throws Exception {
+    private void leer_traficoLento_abortaPorDeadline()
+            throws IOException, GeneralSecurityException {
         TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
         ScheduledThreadPoolExecutor escritor = new ScheduledThreadPoolExecutor(1);
         try (SSLSocket conexion = cliente.connect(new InetSocketAddress(HOST, puertoProxy))) {
@@ -165,7 +188,12 @@ public final class PruebasRed {
             salida.writeInt(1000);
             salida.flush();
             long inicio = System.nanoTime();
-            escritor.scheduleAtFixedRate(() -> escribirByte(salida), 0, 1, TimeUnit.SECONDS);
+            escritor.scheduleAtFixedRate(new Runnable() {
+                @Override
+                public void run() {
+                    escribirByte(salida);
+                }
+            }, 0, 1, TimeUnit.SECONDS);
             boolean seCerro = false;
             try {
                 seCerro = conexion.getInputStream().read() == -1;
@@ -195,8 +223,16 @@ public final class PruebasRed {
         try (SSLSocket conexion = transporte.connect(new InetSocketAddress(HOST, puerto))) {
             tramas.escribirTrama(conexion.getOutputStream(), cuerpo);
             try (ResultadoLecturaTrama trama = tramas.leerTrama(conexion.getInputStream())) {
-                SolicitudTransporte solicitud = SolicitudTransporte.interpretar(CUERPO).get();
-                esAceptada = trama.extraerContenido().filter(solicitud::esRespuestaNoDisponible).isPresent();
+                SolicitudTransporte solicitud = SolicitudTransporte.interpretar(CUERPO).obtenerValor();
+                ResultadoOperacion<byte[]> contenido = trama.extraerContenido();
+                if (contenido.esAceptado()) {
+                    byte[] respuesta = contenido.obtenerValor();
+                    try {
+                        esAceptada = solicitud.esRespuestaNoDisponible(respuesta);
+                    } finally {
+                        Arrays.fill(respuesta, (byte) 0);
+                    }
+                }
             }
         } catch (IOException | GeneralSecurityException excepcion) {
             REGISTRO.fine("Conexion de prueba rechazada");
@@ -231,7 +267,12 @@ public final class PruebasRed {
         ProcessBuilder constructor = new ProcessBuilder(ejecutableJava.toString(), "-cp",
                 System.getProperty("java.class.path"), clase);
         Map<String, String> entorno = constructor.environment();
-        entorno.keySet().removeIf(nombre -> nombre.toUpperCase(java.util.Locale.ROOT).startsWith("SV_"));
+        Iterator<String> nombres = entorno.keySet().iterator();
+        while (nombres.hasNext()) {
+            if (nombres.next().toUpperCase(java.util.Locale.ROOT).startsWith("SV_")) {
+                nombres.remove();
+            }
+        }
         entorno.put("SV_M2M_AKID", AKID);
         entorno.put("SV_M2M_PSK_BASE64", Base64.getEncoder().encodeToString(psk));
         entorno.put("SV_CORE_PORT", Integer.toString(puertoCore));
@@ -258,9 +299,19 @@ public final class PruebasRed {
         entorno.put("SV_CORE_TLS_KEYSTORE", almacen("core-server").toString());
         entorno.put("SV_CORE_TLS_PASSWORD", claveTls);
         entorno.put("SV_PROXY_MTLS_CERT", certificado("proxy-client").toString());
+        for (String nombre : new String[]{"SV_DB_SCHEMA", "SV_DB_USER", "SV_DB_PORT", "SV_DB_PASSWORD",
+            "SV_DB_TRUSTSTORE", "SV_DB_TRUSTSTORE_PASSWORD"}) {
+            String valor = System.getenv(nombre);
+            if (valor == null) {
+                throw new IllegalStateException("Falta configuracion JDBC de pruebas: " + nombre);
+            }
+            entorno.put(nombre, valor);
+        }
+        entorno.put("SV_AES_KID", kidReposo);
+        entorno.put("SV_AES_KEY_BASE64", Base64.getEncoder().encodeToString(claveReposo));
     }
 
-    private void esperarEscucha(Process proceso, int puerto) throws Exception {
+    private void esperarEscucha(Process proceso, int puerto) throws InterruptedException {
         long inicio = System.nanoTime();
         boolean escucha = false;
         while (!escucha && proceso.isAlive() && System.nanoTime() - inicio < TimeUnit.SECONDS.toNanos(15)) {

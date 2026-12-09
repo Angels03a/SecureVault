@@ -1,7 +1,6 @@
 package securevault.common.protocolo;
 
 import java.util.Arrays;
-import java.util.Optional;
 
 public final class ResultadoLecturaTrama implements AutoCloseable {
 
@@ -27,11 +26,11 @@ public final class ResultadoLecturaTrama implements AutoCloseable {
     /**
      * Transfiere el contenido una sola vez. El consumidor debe limpiar los bytes después de usarlos.
      */
-    public Optional<byte[]> extraerContenido() {
+    public ResultadoOperacion<byte[]> extraerContenido() {
         byte[] contenidoTransferido = contenido;
         // La instancia pierde acceso al arreglo después de transferirlo.
         contenido = null;
-        return Optional.ofNullable(contenidoTransferido);
+        return ResultadoOperacion.desdeTransferencia(contenidoTransferido);
     }
 
     @Override

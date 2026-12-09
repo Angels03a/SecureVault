@@ -2,29 +2,28 @@ package securevault.common.protocolo;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Optional;
 import java.util.UUID;
 
 /** Metadatos de transporte; no acredita identidad, autorizacion ni validez del payload de negocio. */
 public final class SolicitudTransporte {
-    private final UUID identificador;
+    private final UUID identificadorSolicitud;
     private final AccionProtocolo accion;
 
-    SolicitudTransporte(UUID identificador, AccionProtocolo accion) {
-        this.identificador = identificador;
+    SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion) {
+        this.identificadorSolicitud = identificadorSolicitud;
         this.accion = accion;
     }
 
-    public static Optional<SolicitudTransporte> interpretar(byte[] cuerpo) {
-        Optional<SolicitudTransporte> solicitud = Optional.empty();
-        Optional<char[]> caracteres = DecodificadorUtf8.decodificar(cuerpo);
-        if (caracteres.isPresent()) {
-            char[] contenido = caracteres.get();
+    public static ResultadoOperacion<SolicitudTransporte> interpretar(byte[] cuerpoJson) {
+        ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
+        ResultadoOperacion<char[]> caracteres = DecodificadorUtf8.decodificar(cuerpoJson);
+        if (caracteres.esAceptado()) {
+            char[] contenido = caracteres.obtenerValor();
             try {
                 solicitud = new AnalizadorJson(contenido).interpretarSolicitud();
-                if (solicitud.isPresent() && solicitud.get().accion != AccionProtocolo.CREATE_ORDER
-                        && cuerpo.length > LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL) {
-                    solicitud = Optional.empty();
+                if (solicitud.esAceptado() && solicitud.obtenerValor().accion != AccionProtocolo.CREATE_ORDER
+                        && cuerpoJson.length > LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL) {
+                    solicitud = ResultadoOperacion.rechazado();
                 }
             } finally {
                 Arrays.fill(contenido, '\0');
@@ -35,7 +34,7 @@ public final class SolicitudTransporte {
 
     /** Respuesta temporal de denegacion: aun no hay autenticacion ni operaciones de negocio. */
     public byte[] crearRespuestaNoDisponible() {
-        String respuesta = "{\"version\":1,\"requestId\":\"" + identificador
+        String respuesta = "{\"version\":1,\"requestId\":\"" + identificadorSolicitud
                 + "\",\"code\":\"" + CodigoRespuesta.UNAVAILABLE.name() + "\"}";
         return respuesta.getBytes(StandardCharsets.UTF_8);
     }

@@ -11,21 +11,26 @@ import java.util.logging.Logger;
 public final class PlazoConexion implements AutoCloseable {
     private static final Logger REGISTRO = Logger.getLogger(PlazoConexion.class.getName());
     private static final int PLAZO_SEGUNDOS = 20;
-    private final Socket entrada;
-    private final long inicio = System.nanoTime();
-    private final ScheduledFuture<?> vencimiento;
-    private Socket salida;
+    private final Socket socketEntrante;
+    private final long inicioConexionNanos = System.nanoTime();
+    private final ScheduledFuture<?> tareaVencimiento;
+    private Socket socketSaliente;
     private boolean haTerminado;
 
-    public PlazoConexion(Socket entrada, ScheduledExecutorService temporizador) {
-        this.entrada = entrada;
-        vencimiento = temporizador.schedule(this::cerrarConexiones, PLAZO_SEGUNDOS, TimeUnit.SECONDS);
+    public PlazoConexion(Socket socketEntrante, ScheduledExecutorService temporizador) {
+        this.socketEntrante = socketEntrante;
+        tareaVencimiento = temporizador.schedule(new Runnable() {
+            @Override
+            public void run() {
+                cerrarConexiones();
+            }
+        }, PLAZO_SEGUNDOS, TimeUnit.SECONDS);
     }
 
     public synchronized boolean asociarSalida(Socket conexion) {
-        boolean esAceptada = estaVigente() && salida == null;
+        boolean esAceptada = estaVigente() && socketSaliente == null;
         if (esAceptada) {
-            salida = conexion;
+            socketSaliente = conexion;
         } else {
             cerrarSocket(conexion);
         }
@@ -33,18 +38,18 @@ public final class PlazoConexion implements AutoCloseable {
     }
 
     public synchronized boolean estaVigente() {
-        return !haTerminado && System.nanoTime() - inicio < TimeUnit.SECONDS.toNanos(PLAZO_SEGUNDOS);
+        return !haTerminado && System.nanoTime() - inicioConexionNanos < TimeUnit.SECONDS.toNanos(PLAZO_SEGUNDOS);
     }
 
     private void cerrarConexiones() {
-        Socket conexionSalida;
+        Socket socketSalienteCapturado;
         synchronized (this) {
             haTerminado = true;
-            conexionSalida = salida;
+            socketSalienteCapturado = socketSaliente;
         }
         // Cerrar el socket TCP saliente desbloquea tambien la capa TLS.
-        cerrarSocket(conexionSalida);
-        cerrarSocket(entrada);
+        cerrarSocket(socketSalienteCapturado);
+        cerrarSocket(socketEntrante);
     }
 
     public static void cerrarSocket(Socket conexion) {
@@ -59,7 +64,7 @@ public final class PlazoConexion implements AutoCloseable {
 
     @Override
     public void close() {
-        vencimiento.cancel(false);
+        tareaVencimiento.cancel(false);
         cerrarConexiones();
     }
 }
