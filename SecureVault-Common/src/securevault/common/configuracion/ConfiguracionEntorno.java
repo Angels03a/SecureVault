@@ -26,6 +26,11 @@ public final class ConfiguracionEntorno {
         return valor;
     }
 
+    /** Lee un secreto sin conservar una copia adicional inmutable en el consumidor. */
+    public static char[] obtenerSecretoObligatorio(String nombreVariable) {
+        return obtenerValorObligatorio(nombreVariable).toCharArray();
+    }
+
     public static int obtenerPuertoObligatorio(String nombreVariable) {
         OptionalInt puerto = interpretarPuerto(obtenerValorObligatorio(nombreVariable));
         if (!puerto.isPresent()) {

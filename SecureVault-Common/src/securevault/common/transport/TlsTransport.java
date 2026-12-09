@@ -16,6 +16,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
@@ -36,6 +39,7 @@ public final class TlsTransport {
     private static final String CLIENT_AUTH = "1.3.6.1.5.5.7.3.2";
     private static final int CONNECT_TIMEOUT_MS = 3000;
     private static final int READ_TIMEOUT_MS = 5000;
+    private static final int HANDSHAKE_TIMEOUT_MS = 5000;
     private static final int LISTEN_BACKLOG = 16;
 
     private final SSLContext context;
@@ -110,19 +114,24 @@ public final class TlsTransport {
     }
 
     public SSLSocket connect(InetSocketAddress address) throws IOException, GeneralSecurityException {
-        if (isServer) {
-            throw new IllegalStateException("Transporte configurado como servidor");
-        }
-        validateServerSan(address.getHostString());
-        Socket connection = new Socket();
+        return connect(address, new Socket(), null);
+    }
+
+    /** Permite al consumidor cerrar el TCP saliente si vence su plazo total. */
+    public SSLSocket connect(InetSocketAddress address, Socket connection, ScheduledExecutorService temporizador)
+            throws IOException, GeneralSecurityException {
         SSLSocket securedSocket = null;
         boolean isReady = false;
         try {
+            if (isServer) {
+                throw new IllegalStateException("Transporte configurado como servidor");
+            }
+            validateServerSan(address.getHostString());
             connection.connect(address, CONNECT_TIMEOUT_MS);
             securedSocket = (SSLSocket) context.getSocketFactory().createSocket(
                     connection, address.getHostString(), address.getPort(), true);
             configureSocket(securedSocket, true);
-            authenticate(securedSocket);
+            autenticarConPlazo(securedSocket, connection, temporizador);
             isReady = true;
         } finally {
             if (!isReady) {
@@ -185,8 +194,7 @@ public final class TlsTransport {
         SSLSocket securedSocket = (SSLSocket) listener.accept();
         boolean isReady = false;
         try {
-            configureSocket(securedSocket, false);
-            authenticate(securedSocket);
+            autenticarAceptado(securedSocket, null);
             isReady = true;
         } finally {
             if (!isReady) {
@@ -194,6 +202,32 @@ public final class TlsTransport {
             }
         }
         return securedSocket;
+    }
+
+    /** Autentica un socket TCP ya admitido por el limite de concurrencia. */
+    public void autenticarAceptado(SSLSocket socket, ScheduledExecutorService temporizador)
+            throws IOException, GeneralSecurityException {
+        if (!isServer) {
+            throw new IllegalStateException("Transporte configurado como cliente");
+        }
+        configureSocket(socket, false);
+        autenticarConPlazo(socket, socket, temporizador);
+    }
+
+    private void autenticarConPlazo(SSLSocket socket, Socket conexion, ScheduledExecutorService temporizador)
+            throws IOException, GeneralSecurityException {
+        ScheduledFuture<?> vencimiento = null;
+        if (temporizador != null) {
+            vencimiento = temporizador.schedule(() -> PlazoConexion.cerrarSocket(conexion),
+                    HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }
+        try {
+            authenticate(socket);
+        } finally {
+            if (vencimiento != null) {
+                vencimiento.cancel(false);
+            }
+        }
     }
 
     private void configureSocket(SSLSocket socket, boolean isClient) throws IOException {
