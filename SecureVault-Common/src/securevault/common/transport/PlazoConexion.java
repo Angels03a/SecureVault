@@ -5,6 +5,7 @@ import java.net.Socket;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /** Deadline absoluto de una solicitud, incluyendo la espera en cola. */
@@ -57,7 +58,7 @@ public final class PlazoConexion implements AutoCloseable {
             try {
                 conexion.close();
             } catch (IOException excepcion) {
-                REGISTRO.fine("No fue posible cerrar el socket");
+                DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "No fue posible cerrar el socket", excepcion);
             }
         }
     }

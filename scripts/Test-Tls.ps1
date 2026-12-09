@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -30,11 +31,13 @@ try {
     $sourceRoot = Join-Path $root 'SecureVault-Common\src'
     $testRoot = Join-Path $root 'SecureVault-Common\test'
     $sources = @(Get-ChildItem $sourceRoot,$testRoot -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
+    $sources += Join-Path $root 'tests\securevault\common\transport\PruebasTls.java'
     $classes = Join-Path $output 'classes'
     New-Item -ItemType Directory -Path $classes | Out-Null
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $classes @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $classes @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion TLS.' }
-    & $java -cp $classes securevault.common.transport.TlsTests $output
+    & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$junit" `
+        org.junit.runner.JUnitCore securevault.common.transport.PruebasTls
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas TLS.' }
 } finally {
     $rng.Dispose()

@@ -1,5 +1,11 @@
 package securevault.pruebas;
 
+import org.junit.Test;
+import static org.junit.Assert.assertTrue;
+import org.junit.Before;
+import org.junit.After;
+import org.junit.Rule;
+import org.junit.rules.TestName;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -41,20 +47,30 @@ public final class PruebasRed {
     private static final byte[] CUERPO = ("{\"version\":1,\"requestId\":\"12345678-1234-1234-1234-123456789abc\","
             + "\"action\":\"LOGIN\",\"payload\":{\"usuario\":\"prueba\",\"contrasena\":\"ficticia\"}}")
             .getBytes(StandardCharsets.UTF_8);
-    private final Path directorio;
-    private final String claveTls;
+    private Path directorio;
+    private String claveTls;
     private int puertoCore;
-    private final int puertoProxy;
+    private int puertoProxy;
     private final byte[] psk = new byte[32];
     private final byte[] claveReposo = new byte[32];
     private final String kidReposo = "aes-prueba-" + java.util.UUID.randomUUID().toString();
-    private final AutenticadorM2m autenticador;
+    private AutenticadorM2m autenticador;
     private final CodificadorTramas tramas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
-    private int aprobadas;
+    private Process core;
+    private Process proxy;
 
-    private PruebasRed(Path directorio, String claveTls) throws IOException {
-        this.directorio = directorio;
-        this.claveTls = claveTls;
+    @Rule
+    public final TestName nombrePrueba = new TestName();
+
+    @Before
+    public void preparar() throws IOException, GeneralSecurityException, InterruptedException {
+        String ruta = System.getProperty("sv.test.tls.dir");
+        claveTls = System.getenv("SV_TLS_TEST_PASSWORD");
+        assertTrue("Se requiere base de datos de pruebas aislada",
+                "securevault_pruebas".equals(System.getenv("SV_DB_SCHEMA"))
+                && "sv_core_prueba".equals(System.getenv("SV_DB_USER")));
+        assertTrue("Material TLS de pruebas requerido", ruta != null && claveTls != null);
+        directorio = Paths.get(ruta);
         puertoCore = reservarPuerto();
         int candidato = reservarPuerto();
         while (candidato == puertoCore) {
@@ -65,86 +81,96 @@ public final class PruebasRed {
         aleatorio.nextBytes(psk);
         aleatorio.nextBytes(claveReposo);
         autenticador = new AutenticadorM2m(AKID, psk, Clock.systemUTC());
+        core = iniciarProceso(false);
+        esperarEscucha(core, puertoCore);
+        proxy = iniciarProceso(true);
+        esperarEscucha(proxy, puertoProxy);
+        assertTrue("Core disponible con identidad autorizada",
+                recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)));
+        assertTrue("Proxy y Core disponibles mediante TLS",
+                recibeRespuesta(TlsTransport.client(certificado("proxy-server")), puertoProxy, CUERPO));
     }
 
-    public static void main(String[] args) throws IOException, GeneralSecurityException, InterruptedException {
-        String claveTls = System.getenv("SV_TLS_TEST_PASSWORD");
-        if (!"securevault_pruebas".equals(System.getenv("SV_DB_SCHEMA"))) {
-            throw new IllegalStateException("Se requiere base de datos de pruebas aislada");
-        }
-        if (args.length != 1 || claveTls == null) {
-            throw new IllegalArgumentException("Material de prueba TLS requerido");
-        }
-        new PruebasRed(Paths.get(args[0]), claveTls).ejecutar();
-    }
-
-    private void ejecutar() throws IOException, GeneralSecurityException, InterruptedException {
-        Process core = iniciarProceso(false);
-        Process proxy = null;
+    @After
+    public void limpiar() throws InterruptedException {
         try {
-            esperarEscucha(core, puertoCore);
-            proxy = iniciarProceso(true);
-            esperarEscucha(proxy, puertoProxy);
-            intercambiar_porProxy_devuelveDenegacion();
-            intercambiar_mtlsYMac_rechazaAtaques();
-            intercambiar_jsonInvalido_rechaza();
-            escuchar_colaSaturada_rechazaAntesDeHandshake();
-            leer_traficoLento_abortaPorDeadline();
-            comprobar(core.isAlive() && proxy.isAlive(), "procesos siguen disponibles");
-            byte[] sobrePersistente = autenticador.crearSobreAutenticado(CUERPO);
-            comprobar(recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente), "sobre previo al reinicio");
-            detener(core);
-            puertoCore = reservarPuerto();
-            core = iniciarProceso(false);
-            esperarEscucha(core, puertoCore);
-            comprobar(!recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente), "replay tras reinicio real");
-            comprobar(recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)),
-                    "Core reiniciado acepta un nonce nuevo");
-            REGISTRO.info("Pruebas de red aprobadas: " + aprobadas);
-        } finally {
             detener(proxy);
-            detener(core);
-            Arrays.fill(psk, (byte) 0);
-            Arrays.fill(claveReposo, (byte) 0);
+        } finally {
+            try {
+                detener(core);
+            } finally {
+                Arrays.fill(psk, (byte) 0);
+                Arrays.fill(claveReposo, (byte) 0);
+            }
         }
     }
 
-    private void intercambiar_porProxy_devuelveDenegacion()
+    @Test
+    public void intercambiar_reinicioCore_rechazaReplay()
+            throws IOException, GeneralSecurityException, InterruptedException {
+        assertTrue("procesos siguen disponibles", core.isAlive() && proxy.isAlive());
+        byte[] sobrePersistente = autenticador.crearSobreAutenticado(CUERPO);
+        assertTrue("sobre previo al reinicio", recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente));
+        detener(core);
+        puertoCore = reservarPuerto();
+        core = iniciarProceso(false);
+        esperarEscucha(core, puertoCore);
+        assertTrue("replay tras reinicio real", !recibeRespuesta(transporteMutuo(), puertoCore, sobrePersistente));
+        assertTrue("Core reiniciado acepta un nonce nuevo",
+                recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)));
+    }
+
+    @Test
+    public void intercambiar_porProxy_devuelveDenegacion()
             throws IOException, GeneralSecurityException {
         ConexionProxy cliente = new ConexionProxy(TlsTransport.client(certificado("proxy-server")),
                 new InetSocketAddress(HOST, puertoProxy));
-        comprobar(cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE,
-                "Cliente Proxy Core devuelve UNAVAILABLE correlacionado");
-        comprobar(cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE,
-                "nuevo sobre para mismo requestId sin efecto de negocio");
+        assertTrue("Cliente Proxy Core devuelve UNAVAILABLE correlacionado",
+                cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE);
+        assertTrue("nuevo sobre para mismo requestId sin efecto de negocio",
+                cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE);
     }
 
-    private void intercambiar_mtlsYMac_rechazaAtaques()
+    @Test
+    public void enviar_certificadoNoConfiable_informaFalloSeguridad() throws IOException, GeneralSecurityException {
+        ConexionProxy cliente = new ConexionProxy(TlsTransport.client(certificado("core-server")),
+                new InetSocketAddress(HOST, puertoProxy));
+
+        ResultadoOperacion<CodigoRespuesta> respuesta = cliente.enviar(CUERPO);
+
+        assertTrue("El cliente debe distinguir el fallo TLS",
+                respuesta.obtenerEstado() == ResultadoOperacion.Estado.FALLO_SEGURIDAD && !respuesta.esAceptado());
+    }
+
+    @Test
+    public void intercambiar_mtlsYMac_rechazaAtaques()
             throws IOException, GeneralSecurityException {
         TlsTransport sinIdentidad = TlsTransport.client(certificado("core-server"));
         byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
-        comprobar(!recibeRespuesta(sinIdentidad, puertoCore, sobre), "Core exige mTLS");
+        assertTrue("Core exige mTLS", !recibeRespuesta(sinIdentidad, puertoCore, sobre));
         TlsTransport identidadAjena = TlsTransport.mutualClient(certificado("core-server"), identidad("outsider"));
-        comprobar(!recibeRespuesta(identidadAjena, puertoCore, sobre), "certificado ajeno rechazado");
+        assertTrue("certificado ajeno rechazado", !recibeRespuesta(identidadAjena, puertoCore, sobre));
         TlsTransport autorizado = transporteMutuo();
-        comprobar(!recibeRespuesta(autorizado, puertoCore, CUERPO), "mTLS sin sobre HMAC rechazado");
+        assertTrue("mTLS sin sobre HMAC rechazado", !recibeRespuesta(autorizado, puertoCore, CUERPO));
         byte[] alterado = sobre.clone();
         alterado[alterado.length - 1] ^= 1;
-        comprobar(!recibeRespuesta(autorizado, puertoCore, alterado), "MAC alterado rechazado en red");
-        comprobar(recibeRespuesta(autorizado, puertoCore, sobre), "sobre valido con identidad correcta");
-        comprobar(!recibeRespuesta(autorizado, puertoCore, sobre), "replay exacto rechazado en red");
+        assertTrue("MAC alterado rechazado en red", !recibeRespuesta(autorizado, puertoCore, alterado));
+        assertTrue("sobre valido con identidad correcta", recibeRespuesta(autorizado, puertoCore, sobre));
+        assertTrue("replay exacto rechazado en red", !recibeRespuesta(autorizado, puertoCore, sobre));
     }
 
-    private void intercambiar_jsonInvalido_rechaza()
+    @Test
+    public void intercambiar_jsonInvalido_rechaza()
             throws IOException, GeneralSecurityException {
         byte[] invalido = "{\"version\":1,\"version\":1}".getBytes(StandardCharsets.UTF_8);
         TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
-        comprobar(!recibeRespuesta(cliente, puertoProxy, invalido), "Proxy rechaza JSON duplicado");
-        comprobar(!recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(invalido)),
-                "Core revalida JSON autenticado por HMAC");
+        assertTrue("Proxy rechaza JSON duplicado", !recibeRespuesta(cliente, puertoProxy, invalido));
+        assertTrue("Core revalida JSON autenticado por HMAC",
+                !recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(invalido)));
     }
 
-    private void escuchar_colaSaturada_rechazaAntesDeHandshake() throws IOException, InterruptedException {
+    @Test
+    public void escuchar_colaSaturada_rechazaAntesDeHandshake() throws IOException, InterruptedException {
         Thread.sleep(250);
         List<Socket> conexiones = new ArrayList<>();
         try {
@@ -169,7 +195,7 @@ public final class PruebasRed {
                 } catch (IOException excepcion) {
                     seCerro = true;
                 }
-                comprobar(seCerro, "conexion 13 rechazada antes de handshake");
+                assertTrue("conexion 13 rechazada antes de handshake", seCerro);
             }
         } finally {
             for (Socket conexion : conexiones) {
@@ -178,7 +204,8 @@ public final class PruebasRed {
         }
     }
 
-    private void leer_traficoLento_abortaPorDeadline()
+    @Test
+    public void leer_traficoLento_abortaPorDeadline()
             throws IOException, GeneralSecurityException {
         TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
         ScheduledThreadPoolExecutor escritor = new ScheduledThreadPoolExecutor(1);
@@ -203,7 +230,7 @@ public final class PruebasRed {
                 seCerro = true;
             }
             long segundos = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - inicio);
-            comprobar(seCerro && segundos >= 17 && segundos <= 24, "deadline total pese a bytes cada segundo");
+            assertTrue("deadline total pese a bytes cada segundo", seCerro && segundos >= 17 && segundos <= 24);
         } finally {
             escritor.shutdownNow();
         }
@@ -258,10 +285,10 @@ public final class PruebasRed {
 
     private Process iniciarProceso(boolean esProxy) throws IOException {
         String clase = "securevault.core.CoreMain";
-        String log = "core.log";
+        String log = "core-" + nombrePrueba.getMethodName() + ".log";
         if (esProxy) {
             clase = "securevault.proxy.ProxyMain";
-            log = "proxy.log";
+            log = "proxy-" + nombrePrueba.getMethodName() + ".log";
         }
         Path ejecutableJava = Paths.get(System.getProperty("java.home"), "bin", "java");
         ProcessBuilder constructor = new ProcessBuilder(ejecutableJava.toString(), "-cp",
@@ -281,7 +308,8 @@ public final class PruebasRed {
         } else {
             configurarCore(entorno);
         }
-        constructor.redirectErrorStream(true).redirectOutput(directorio.resolve(log).toFile());
+        constructor.redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(directorio.resolve(log).toFile()));
         return constructor.start();
     }
 
@@ -337,17 +365,17 @@ public final class PruebasRed {
     private void detener(Process proceso) throws InterruptedException {
         if (proceso != null) {
             proceso.destroy();
-            if (!proceso.waitFor(3, TimeUnit.SECONDS)) {
-                proceso.destroyForcibly();
-                proceso.waitFor(3, TimeUnit.SECONDS);
+            try {
+                if (!proceso.waitFor(3, TimeUnit.SECONDS)) {
+                    proceso.destroyForcibly();
+                    assertTrue("El proceso de prueba debe terminar", proceso.waitFor(3, TimeUnit.SECONDS));
+                }
+            } finally {
+                if (proceso.isAlive()) {
+                    proceso.destroyForcibly();
+                }
             }
         }
     }
 
-    private void comprobar(boolean condicion, String nombre) {
-        if (!condicion) {
-            throw new AssertionError(nombre);
-        }
-        aprobadas++;
-    }
 }

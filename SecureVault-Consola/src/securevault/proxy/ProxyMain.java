@@ -12,6 +12,7 @@ import java.security.GeneralSecurityException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
@@ -21,6 +22,7 @@ import securevault.common.configuracion.ConfiguracionInvalidaException;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.ConfiguracionTls;
 import securevault.common.transport.DiagnosticoArranque;
+import securevault.common.transport.DiagnosticoFallo;
 import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.ServidorAcotado;
 import securevault.common.transport.TlsTransport;
@@ -56,7 +58,7 @@ public final class ProxyMain {
     }
 
     private static void registrarFallo(String motivo, Exception excepcion) {
-        REGISTRO.severe("Proxy: " + motivo + " (" + excepcion.getClass().getSimpleName() + ")");
+        DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Proxy: " + motivo, excepcion);
         System.exit(1);
     }
 

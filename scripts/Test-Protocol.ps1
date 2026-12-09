@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
 if (-not $env:JAVA_HOME) {
     throw 'JAVA_HOME debe apuntar al JDK 8.'
 }
@@ -24,9 +25,10 @@ $sources = @(Get-ChildItem $sourceRoot,$testRoot -Recurse -Filter '*.java' -File
 $output = Join-Path ([System.IO.Path]::GetTempPath()) ('SecureVault-Tests-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $output | Out-Null
 try {
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de las pruebas.' }
-    & $java -cp $output securevault.common.protocolo.PruebasProtocolo
+    & $java -cp "$output;$junit" org.junit.runner.JUnitCore `
+        securevault.common.protocolo.PruebasProtocoloTest securevault.common.transport.DiagnosticoFalloTest
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del protocolo.' }
 } finally {
     Remove-Item -LiteralPath $output -Recurse -Force

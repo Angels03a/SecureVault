@@ -10,8 +10,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Predicate;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
@@ -41,6 +43,8 @@ public final class ServidorAcotado {
     private final LongAdder fallosHandshake = new LongAdder();
     private final LongAdder fallosCriptograficos = new LongAdder();
     private final LongAdder fallosInesperados = new LongAdder();
+    private final AtomicBoolean diagnosticoInesperadoEmitido = new AtomicBoolean();
+    private final AtomicBoolean diagnosticoCriptograficoEmitido = new AtomicBoolean();
     private final ThreadPoolExecutor ejecutorConexiones = new ThreadPoolExecutor(MAX_CONEXIONES_EN_PROCESO,
             MAX_CONEXIONES_EN_PROCESO,
             0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(MAX_CONEXIONES_EN_COLA));
@@ -92,6 +96,8 @@ public final class ServidorAcotado {
     }
 
     private void registrarResumen() {
+        diagnosticoInesperadoEmitido.set(false);
+        diagnosticoCriptograficoEmitido.set(false);
         long totalRechazos = rechazos.sumThenReset();
         long totalFallos = fallosEntradaSalida.sumThenReset();
         long totalTiempos = tiemposAgotados.sumThenReset();
@@ -129,17 +135,27 @@ public final class ServidorAcotado {
                 }
             } catch (SocketTimeoutException excepcion) {
                 tiemposAgotados.increment();
+                DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "Tiempo de espera de conexion agotado", excepcion);
             } catch (SSLHandshakeException excepcion) {
                 fallosHandshake.increment();
+                DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "Negociacion TLS rechazada", excepcion);
             } catch (SSLException excepcion) {
                 fallosTls.increment();
+                DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "Fallo TLS durante la conexion", excepcion);
             } catch (IOException excepcion) {
                 fallosEntradaSalida.increment();
+                DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "Fallo de entrada/salida en conexion", excepcion);
             } catch (GeneralSecurityException excepcion) {
                 fallosCriptograficos.increment();
+                if (diagnosticoCriptograficoEmitido.compareAndSet(false, true)) {
+                    DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Fallo criptografico en conexion", excepcion);
+                }
             } catch (RuntimeException excepcion) {
-                // Frontera de red: no registrar mensajes derivados de entradas no confiables.
                 fallosInesperados.increment();
+                if (diagnosticoInesperadoEmitido.compareAndSet(false, true)) {
+                    DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado al procesar conexion",
+                            excepcion);
+                }
             }
         }
     }

@@ -7,9 +7,9 @@ import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLException;
-import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.protocolo.CodificadorTramas;
@@ -20,6 +20,7 @@ import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.transport.ConfiguracionTls;
+import securevault.common.transport.DiagnosticoFallo;
 import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.TlsTransport;
 
@@ -52,17 +53,16 @@ public final class ConexionProxy {
                 codigo = intercambiar(cuerpo, solicitud.obtenerValor());
             }
         } catch (SocketTimeoutException excepcion) {
+            DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Tiempo de espera del Proxy agotado", excepcion);
             codigo = ResultadoOperacion.fallido(Estado.TIEMPO_AGOTADO);
-        } catch (SSLHandshakeException excepcion) {
-            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
-        } catch (SSLException excepcion) {
+        } catch (SSLException | GeneralSecurityException excepcion) {
+            DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Fallo de seguridad en conexion al Proxy", excepcion);
             codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
         } catch (IOException excepcion) {
+            DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Fallo de transporte hacia el Proxy", excepcion);
             codigo = ResultadoOperacion.fallido(Estado.FALLO_TRANSPORTE);
-        } catch (GeneralSecurityException excepcion) {
-            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
         } catch (RuntimeException excepcion) {
-            REGISTRO.severe("Fallo inesperado del transporte: " + excepcion.getClass().getSimpleName());
+            DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado del transporte", excepcion);
             codigo = ResultadoOperacion.fallido(Estado.FALLO_TECNICO);
         }
         return codigo;

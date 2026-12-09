@@ -19,14 +19,17 @@ import java.sql.Statement;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.transport.DiagnosticoFallo;
 
 /** Configuracion exclusiva del Core; nunca acepta destinos JDBC de una solicitud. */
 public final class ConexionesMysql {
     private static final Logger REGISTRO = Logger.getLogger(ConexionesMysql.class.getName());
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
+    private final AtomicLong ultimoFalloGrave = new AtomicLong(Long.MIN_VALUE);
     private final String url;
     private final Properties propiedades;
 
@@ -111,12 +114,19 @@ public final class ConexionesMysql {
 
     /** Diagnostico agregado para evitar que un fallo repetido sature el registro. */
     void notificarFallo(SQLException excepcion) {
+        String categoria = describirFallo(excepcion);
+        Level nivel = Level.WARNING;
+        AtomicLong ultimoRegistro = ultimoAviso;
+        if ("Fallo JDBC no clasificado".equals(categoria) || excepcion.getSuppressed().length > 0) {
+            nivel = Level.SEVERE;
+            ultimoRegistro = ultimoFalloGrave;
+        }
         long ahora = System.nanoTime();
-        long anterior = ultimoAviso.get();
+        long anterior = ultimoRegistro.get();
         if ((anterior == Long.MIN_VALUE || ahora - anterior >= TimeUnit.SECONDS.toNanos(30))
-                && ultimoAviso.compareAndSet(anterior, ahora)) {
-            REGISTRO.warning(describirFallo(excepcion) + "; operacion rechazada (codigo "
-                    + excepcion.getErrorCode() + ")");
+                && ultimoRegistro.compareAndSet(anterior, ahora)) {
+            DiagnosticoFallo.registrar(REGISTRO, nivel, categoria
+                    + "; operacion rechazada (codigo " + excepcion.getErrorCode() + ")", excepcion);
         }
     }
 
@@ -172,7 +182,6 @@ public final class ConexionesMysql {
             conexion.rollback();
         } catch (SQLException falloRollback) {
             causa.addSuppressed(falloRollback);
-            REGISTRO.fine("No fue posible revertir la transaccion JDBC");
         }
     }
 

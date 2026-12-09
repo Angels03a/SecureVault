@@ -1,6 +1,7 @@
 param([switch]$SoloCifrado)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -29,22 +30,25 @@ try {
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     $sources += Join-Path $root 'tests\securevault\pruebas\PruebasCifradoReposo.java'
     $sources += Join-Path $root 'tests\securevault\pruebas\PruebasPersistencia.java'
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
+    $sources += Join-Path $root 'tests\securevault\pruebas\PruebasDiagnosticoJdbc.java'
+    $sources += Join-Path $root 'tests\securevault\pruebas\PruebasFalloJdbc.java'
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de persistencia.' }
-    & $java -cp $output securevault.pruebas.PruebasCifradoReposo
-    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas AES-GCM.' }
-    & $java -cp $output securevault.pruebas.PruebasPersistencia diagnostico
-    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de diagnostico JDBC.' }
+    $fallaron = @()
+    & $java -cp "$output;$junit" org.junit.runner.JUnitCore `
+        securevault.pruebas.PruebasCifradoReposo securevault.pruebas.PruebasDiagnosticoJdbc
+    if ($LASTEXITCODE -ne 0) { $fallaron += 'AES-GCM/diagnostico JDBC' }
     if (-not $SoloCifrado) {
-        & $java -cp "$output;$driver" securevault.pruebas.PruebasPersistencia
-        if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas JDBC.' }
+        & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.pruebas.PruebasPersistencia
+        if ($LASTEXITCODE -ne 0) { $fallaron += 'persistencia JDBC' }
         $claveAnterior = $env:SV_DB_PASSWORD
         try {
             $env:SV_DB_PASSWORD = [Guid]::NewGuid().ToString('N')
-            & $java -cp "$output;$driver" securevault.pruebas.PruebasPersistencia fallo
-            if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de rechazo JDBC.' }
+            & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.pruebas.PruebasFalloJdbc
+            if ($LASTEXITCODE -ne 0) { $fallaron += 'rechazo JDBC' }
         } finally { $env:SV_DB_PASSWORD = $claveAnterior }
     }
+    if ($fallaron.Count -gt 0) { throw ('Suites fallidas: ' + ($fallaron -join ', ')) }
 } finally {
     if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
 }
