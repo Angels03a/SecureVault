@@ -2,6 +2,7 @@ param([switch]$SoloCifrado)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
+$jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -32,19 +33,19 @@ try {
     $sources += Join-Path $root 'tests\securevault\pruebas\PruebasPersistencia.java'
     $sources += Join-Path $root 'tests\securevault\pruebas\PruebasDiagnosticoJdbc.java'
     $sources += Join-Path $root 'tests\securevault\pruebas\PruebasFalloJdbc.java'
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de persistencia.' }
     $fallaron = @()
-    & $java -cp "$output;$junit" org.junit.runner.JUnitCore `
+    & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore `
         securevault.pruebas.PruebasCifradoReposo securevault.pruebas.PruebasDiagnosticoJdbc
     if ($LASTEXITCODE -ne 0) { $fallaron += 'AES-GCM/diagnostico JDBC' }
     if (-not $SoloCifrado) {
-        & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.pruebas.PruebasPersistencia
+        & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore securevault.pruebas.PruebasPersistencia
         if ($LASTEXITCODE -ne 0) { $fallaron += 'persistencia JDBC' }
         $claveAnterior = $env:SV_DB_PASSWORD
         try {
             $env:SV_DB_PASSWORD = [Guid]::NewGuid().ToString('N')
-            & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.pruebas.PruebasFalloJdbc
+            & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore securevault.pruebas.PruebasFalloJdbc
             if ($LASTEXITCODE -ne 0) { $fallaron += 'rechazo JDBC' }
         } finally { $env:SV_DB_PASSWORD = $claveAnterior }
     }

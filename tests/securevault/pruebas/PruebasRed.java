@@ -6,6 +6,7 @@ import org.junit.Before;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.rules.TestName;
+import java.io.Console;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -17,6 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,6 +26,8 @@ import java.util.Base64;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
@@ -53,6 +57,8 @@ public final class PruebasRed {
     private int puertoProxy;
     private final byte[] psk = new byte[32];
     private final byte[] claveReposo = new byte[32];
+    private final byte[] claveJwtPrueba = new byte[32];
+    private boolean esPruebaAutenticacion;
     private final String kidReposo = "aes-prueba-" + java.util.UUID.randomUUID().toString();
     private AutenticadorM2m autenticador;
     private final CodificadorTramas tramas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
@@ -80,15 +86,18 @@ public final class PruebasRed {
         SecureRandom aleatorio = new SecureRandom();
         aleatorio.nextBytes(psk);
         aleatorio.nextBytes(claveReposo);
+        aleatorio.nextBytes(claveJwtPrueba);
         autenticador = new AutenticadorM2m(AKID, psk, Clock.systemUTC());
         core = iniciarProceso(false);
         esperarEscucha(core, puertoCore);
         proxy = iniciarProceso(true);
         esperarEscucha(proxy, puertoProxy);
-        assertTrue("Core disponible con identidad autorizada",
-                recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)));
-        assertTrue("Proxy y Core disponibles mediante TLS",
-                recibeRespuesta(TlsTransport.client(certificado("proxy-server")), puertoProxy, CUERPO));
+        if (!esPruebaAutenticacion) {
+            assertTrue("Core disponible con identidad autorizada",
+                    recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)));
+            assertTrue("Proxy y Core disponibles mediante TLS",
+                    recibeRespuesta(TlsTransport.client(certificado("proxy-server")), puertoProxy, CUERPO));
+        }
     }
 
     @After
@@ -101,6 +110,7 @@ public final class PruebasRed {
             } finally {
                 Arrays.fill(psk, (byte) 0);
                 Arrays.fill(claveReposo, (byte) 0);
+                Arrays.fill(claveJwtPrueba, (byte) 0);
             }
         }
     }
@@ -335,8 +345,44 @@ public final class PruebasRed {
             }
             entorno.put(nombre, valor);
         }
-        entorno.put("SV_AES_KID", kidReposo);
-        entorno.put("SV_AES_KEY_BASE64", Base64.getEncoder().encodeToString(claveReposo));
+        if (esPruebaAutenticacion) {
+            configurarAutenticacionHumana(entorno);
+        } else {
+            entorno.put("SV_AES_KID", kidReposo);
+            entorno.put("SV_AES_KEY_BASE64", Base64.getEncoder().encodeToString(claveReposo));
+        }
+    }
+
+    private void configurarAutenticacionHumana(Map<String, String> entorno) {
+        String identificadorAes = System.getenv("SV_AES_KID");
+        String claveAes = System.getenv("SV_AES_KEY_BASE64");
+        if (identificadorAes == null || !identificadorAes.startsWith("sv-aes-pruebas-") || claveAes == null) {
+            throw new IllegalStateException("Se requiere la clave AES existente de pruebas, no la de produccion");
+        }
+        entorno.put("SV_AES_KID", identificadorAes);
+        entorno.put("SV_AES_KEY_BASE64", claveAes);
+        entorno.put("SV_AUTH_ENABLED", "true");
+        entorno.put("SV_INSTALLATION_ID", "00000000-0000-4000-8000-000000000001");
+        entorno.put("SV_JWT_KEY_BASE64", Base64.getEncoder().encodeToString(claveJwtPrueba));
+    }
+
+    /** Prueba interactiva exclusiva del laboratorio; no se ejecuta en JUnit ni se guardan credenciales. */
+    public static void main(String[] argumentos) throws IOException, GeneralSecurityException, InterruptedException,
+            ExecutionException, TimeoutException, SQLException {
+        Console consola = System.console();
+        if (consola == null) {
+            throw new IllegalStateException("Ejecute desde PowerShell con consola interactiva");
+        }
+        PruebasRed pruebas = new PruebasRed();
+        pruebas.esPruebaAutenticacion = true;
+        try {
+            pruebas.preparar();
+            ConexionProxy cliente = new ConexionProxy(TlsTransport.client(pruebas.certificado("proxy-server")),
+                    new InetSocketAddress(HOST, pruebas.puertoProxy));
+            new PruebaAccesoHumano(cliente, pruebas.claveJwtPrueba).comprobar(consola);
+        } finally {
+            pruebas.limpiar();
+        }
     }
 
     private void esperarEscucha(Process proceso, int puerto) throws InterruptedException {

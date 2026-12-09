@@ -2,6 +2,7 @@ param([switch]$ConMysql)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
+$jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -28,13 +29,13 @@ try {
     $sources += Join-Path $root 'tests\securevault\common\protocolo\PruebasSolicitudAutenticacion.java'
     $sources += Join-Path $root 'tests\securevault\core\persistencia\PruebasEventoBitacora.java'
     $sources += Join-Path $root 'tests\securevault\core\persistencia\PruebasServicioAutenticacionJdbc.java'
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion del servicio de autenticacion.' }
-    & $java -cp "$output;$junit" org.junit.runner.JUnitCore securevault.common.protocolo.PruebasSolicitudAutenticacion `
+    & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore securevault.common.protocolo.PruebasSolicitudAutenticacion `
         securevault.core.persistencia.PruebasEventoBitacora
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de autenticacion y bitacora.' }
     if ($ConMysql) {
-        & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasServicioAutenticacionJdbc
+        & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasServicioAutenticacionJdbc
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas JDBC de servicio y bitacora.' }
     }
 } finally {

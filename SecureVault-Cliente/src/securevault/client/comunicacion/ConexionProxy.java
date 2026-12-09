@@ -16,6 +16,7 @@ import securevault.common.protocolo.CodificadorTramas;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoLecturaTrama;
+import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
@@ -44,63 +45,80 @@ public final class ConexionProxy {
         return new ConexionProxy(transporte, destino);
     }
 
-    /** El consumidor conserva la propiedad del cuerpo y debe borrarlo tras el uso. */
+    /** Compatibilidad de diagnostico: solo informa el codigo; no conserva ni acredita una sesion. */
     public ResultadoOperacion<CodigoRespuesta> enviar(byte[] cuerpo) {
+        ResultadoOperacion<RespuestaTransporte> respuesta = enviarConRespuesta(cuerpo);
         ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
+        if (respuesta.esAceptado()) {
+            try (RespuestaTransporte recibida = respuesta.obtenerValor()) {
+                codigo = ResultadoOperacion.aceptado(recibida.obtenerCodigo());
+            }
+        } else if (respuesta.obtenerEstado() != Estado.RECHAZADO) {
+            codigo = ResultadoOperacion.fallido(respuesta.obtenerEstado());
+        }
+        return codigo;
+    }
+
+    /** El consumidor limpia el cuerpo y cierra la respuesta; los tokens se transfieren una sola vez. */
+    public ResultadoOperacion<RespuestaTransporte> enviarConRespuesta(byte[] cuerpo) {
+        ResultadoOperacion<RespuestaTransporte> respuesta = ResultadoOperacion.rechazado();
         try {
             ResultadoOperacion<SolicitudTransporte> solicitud = SolicitudTransporte.interpretar(cuerpo);
             if (solicitud.esAceptado()) {
-                codigo = intercambiar(cuerpo, solicitud.obtenerValor());
+                respuesta = intercambiar(cuerpo, solicitud.obtenerValor());
             }
         } catch (SocketTimeoutException excepcion) {
             DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Tiempo de espera del Proxy agotado", excepcion);
-            codigo = ResultadoOperacion.fallido(Estado.TIEMPO_AGOTADO);
+            respuesta = ResultadoOperacion.fallido(Estado.TIEMPO_AGOTADO);
         } catch (SSLException | GeneralSecurityException excepcion) {
             DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Fallo de seguridad en conexion al Proxy", excepcion);
-            codigo = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
+            respuesta = ResultadoOperacion.fallido(Estado.FALLO_SEGURIDAD);
         } catch (IOException excepcion) {
             DiagnosticoFallo.registrar(REGISTRO, Level.WARNING, "Fallo de transporte hacia el Proxy", excepcion);
-            codigo = ResultadoOperacion.fallido(Estado.FALLO_TRANSPORTE);
+            respuesta = ResultadoOperacion.fallido(Estado.FALLO_TRANSPORTE);
         } catch (RuntimeException excepcion) {
             DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado del transporte", excepcion);
-            codigo = ResultadoOperacion.fallido(Estado.FALLO_TECNICO);
+            respuesta = ResultadoOperacion.fallido(Estado.FALLO_TECNICO);
         }
-        return codigo;
+        return respuesta;
     }
 
-    private ResultadoOperacion<CodigoRespuesta> intercambiar(byte[] cuerpo, SolicitudTransporte solicitud)
+    private ResultadoOperacion<RespuestaTransporte> intercambiar(byte[] cuerpo, SolicitudTransporte solicitud)
             throws IOException, GeneralSecurityException {
         ScheduledThreadPoolExecutor temporizador = new ScheduledThreadPoolExecutor(1);
         temporizador.setRemoveOnCancelPolicy(true);
-        ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
+        ResultadoOperacion<RespuestaTransporte> respuesta = ResultadoOperacion.rechazado();
         try (Socket tcp = new Socket(); PlazoConexion plazo = new PlazoConexion(tcp, temporizador)) {
             try (SSLSocket proxy = transporte.connect(destino, tcp, temporizador)) {
                 if (plazo.estaVigente() && solicitudes.escribirTrama(proxy.getOutputStream(), cuerpo)) {
-                    codigo = leerRespuesta(proxy, solicitud);
+                    respuesta = leerRespuesta(proxy, solicitud);
                 }
             }
+        } catch (IOException | GeneralSecurityException | RuntimeException excepcion) {
+            if (respuesta.esAceptado()) {
+                respuesta.obtenerValor().close();
+            }
+            throw excepcion;
         } finally {
             temporizador.shutdownNow();
         }
-        return codigo;
+        return respuesta;
     }
 
-    private ResultadoOperacion<CodigoRespuesta> leerRespuesta(SSLSocket proxy, SolicitudTransporte solicitud)
+    private ResultadoOperacion<RespuestaTransporte> leerRespuesta(SSLSocket proxy, SolicitudTransporte solicitud)
             throws IOException {
-        ResultadoOperacion<CodigoRespuesta> codigo = ResultadoOperacion.rechazado();
+        ResultadoOperacion<RespuestaTransporte> respuesta = ResultadoOperacion.rechazado();
         try (ResultadoLecturaTrama trama = respuestas.leerTrama(proxy.getInputStream())) {
             ResultadoOperacion<byte[]> contenido = trama.extraerContenido();
             if (contenido.esAceptado()) {
-                byte[] respuesta = contenido.obtenerValor();
+                byte[] cuerpoRespuesta = contenido.obtenerValor();
                 try {
-                    if (solicitud.esRespuestaNoDisponible(respuesta)) {
-                        codigo = ResultadoOperacion.aceptado(CodigoRespuesta.UNAVAILABLE);
-                    }
+                    respuesta = RespuestaTransporte.interpretar(cuerpoRespuesta, solicitud);
                 } finally {
-                    Arrays.fill(respuesta, (byte) 0);
+                    Arrays.fill(cuerpoRespuesta, (byte) 0);
                 }
             }
         }
-        return codigo;
+        return respuesta;
     }
 }

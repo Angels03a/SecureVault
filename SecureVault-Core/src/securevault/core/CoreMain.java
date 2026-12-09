@@ -20,6 +20,7 @@ import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.ConfiguracionTls;
 import securevault.common.transport.DiagnosticoArranque;
@@ -30,6 +31,7 @@ import securevault.common.transport.TlsTransport;
 import securevault.core.persistencia.ConexionesMysql;
 import securevault.core.persistencia.RegistroIvJdbc;
 import securevault.core.persistencia.RegistroNoncesJdbc;
+import securevault.core.persistencia.ServicioAccesoRed;
 import securevault.core.seguridad.CifradoReposo;
 
 public final class CoreMain {
@@ -74,10 +76,10 @@ public final class CoreMain {
                 "SV_CORE_TLS_KEYSTORE", "SV_CORE_TLS_PASSWORD"), ConfiguracionTls.ruta("SV_PROXY_MTLS_CERT"));
         ConexionesMysql conexiones = ConexionesMysql.cargar();
         conexiones.verificar();
-        // Valida el material AES antes de escuchar; los casos de uso se integran despues.
-        CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
+        CifradoReposo cifrado = CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
+        ResultadoOperacion<ServicioAccesoRed> acceso = ServicioAccesoRed.cargar(conexiones, cifrado);
         RegistroNoncesJdbc nonces = new RegistroNoncesJdbc(conexiones, Clock.systemUTC());
-        ReceptorSolicitudes receptor = new ReceptorSolicitudes(AutenticadorM2m.cargar(), nonces);
+        ReceptorSolicitudes receptor = new ReceptorSolicitudes(AutenticadorM2m.cargar(), nonces, acceso);
         Predicate<InetAddress> admision = new Predicate<InetAddress>() {
             @Override
             public boolean test(InetAddress direccion) {
@@ -92,7 +94,12 @@ public final class CoreMain {
             }
         };
         ServidorAcotado servidor = new ServidorAcotado(transporte, admision, procesador);
-        REGISTRO.warning("Registro de nonces persistente; operaciones de negocio deshabilitadas");
+        REGISTRO.info("Registro de nonces persistente; operaciones de negocio deshabilitadas");
+        if (acceso.esAceptado()) {
+            REGISTRO.info("Autenticacion humana habilitada");
+        } else {
+            REGISTRO.warning("Autenticacion humana deshabilitada por configuracion");
+        }
         servidor.escuchar(new InetSocketAddress("127.0.0.1",
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_CORE_PORT")));
     }

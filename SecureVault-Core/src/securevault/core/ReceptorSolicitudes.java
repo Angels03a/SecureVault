@@ -12,18 +12,22 @@ import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.seguridad.RegistroNonces;
 import securevault.common.seguridad.ResultadoM2m;
+import securevault.core.persistencia.ServicioAccesoRed;
 
 final class ReceptorSolicitudes {
     private final AutenticadorM2m autenticador;
     private final RegistroNonces registroNonces;
+    private final ResultadoOperacion<ServicioAccesoRed> acceso;
     private final CodificadorTramas codificadorSolicitudesM2m =
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
     private final CodificadorTramas codificadorRespuestas =
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
-    ReceptorSolicitudes(AutenticadorM2m autenticador, RegistroNonces registroNonces) {
+    ReceptorSolicitudes(AutenticadorM2m autenticador, RegistroNonces registroNonces,
+            ResultadoOperacion<ServicioAccesoRed> acceso) {
         this.autenticador = autenticador;
         this.registroNonces = registroNonces;
+        this.acceso = acceso;
     }
 
     boolean procesar(SSLSocket conexion) throws IOException, GeneralSecurityException {
@@ -49,13 +53,26 @@ final class ReceptorSolicitudes {
         try {
             ResultadoOperacion<SolicitudTransporte> solicitud = SolicitudTransporte.interpretar(cuerpoJson);
             if (solicitud.esAceptado()) {
-                // Denegacion por defecto: un MAC valido no concede permisos de usuario.
-                esProcesada = codificadorRespuestas.escribirTrama(conexion.getOutputStream(),
-                        solicitud.obtenerValor().crearRespuestaNoDisponible());
+                byte[] respuesta = crearRespuesta(solicitud.obtenerValor(), cuerpoJson);
+                try {
+                    esProcesada = codificadorRespuestas.escribirTrama(conexion.getOutputStream(), respuesta);
+                } finally {
+                    Arrays.fill(respuesta, (byte) 0);
+                }
             }
         } finally {
             Arrays.fill(cuerpoJson, (byte) 0);
         }
         return esProcesada;
+    }
+    private byte[] crearRespuesta(SolicitudTransporte solicitud, byte[] cuerpoJson) {
+        byte[] respuesta;
+        if (acceso.esAceptado() && !solicitud.obtenerAccion().requiereToken()) {
+            respuesta = acceso.obtenerValor().responder(solicitud, cuerpoJson);
+        } else {
+            // Un MAC valido ni un token no verificado conceden permisos de usuario.
+            respuesta = solicitud.crearRespuestaNoDisponible();
+        }
+        return respuesta;
     }
 }

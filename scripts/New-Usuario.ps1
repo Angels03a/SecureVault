@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -19,9 +20,9 @@ try {
     $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionarUsuario.java'
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $jwt -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de aprovisionamiento.' }
-    & $java -cp "$output;$driver" securevault.core.persistencia.AprovisionarUsuario
+    & $java -cp "$output;$driver;$jwt" securevault.core.persistencia.AprovisionarUsuario
     if ($LASTEXITCODE -ne 0) { throw 'Alta no confirmada; revisar antes de repetir.' }
 } finally {
     if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }

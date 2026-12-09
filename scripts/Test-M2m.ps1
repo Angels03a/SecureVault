@@ -1,6 +1,8 @@
+param([switch]$ConAutenticacion)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
+$jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 if ($env:SV_DB_SCHEMA -ne 'securevault_pruebas' -or $env:SV_DB_USER -ne 'sv_core_prueba') {
     throw 'Configure el esquema y cuenta de pruebas antes de la integracion M2M.'
@@ -40,13 +42,17 @@ try {
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     $classes = Join-Path $output 'classes'
     New-Item -ItemType Directory -Path $classes | Out-Null
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $classes @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $classes @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de M2M y aplicaciones.' }
     $fallaron = @()
-    & $java -cp "$classes;$junit" org.junit.runner.JUnitCore securevault.pruebas.PruebasM2m
-    if ($LASTEXITCODE -ne 0) { $fallaron += 'M2M' }
-    & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$driver;$junit" `
-        org.junit.runner.JUnitCore securevault.pruebas.PruebasRed
+    if ($ConAutenticacion) {
+        & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$driver;$junit;$jwt" securevault.pruebas.PruebasRed
+    } else {
+        & $java -cp "$classes;$junit;$jwt" org.junit.runner.JUnitCore securevault.pruebas.PruebasM2m
+        if ($LASTEXITCODE -ne 0) { $fallaron += 'M2M' }
+        & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$driver;$junit;$jwt" `
+            org.junit.runner.JUnitCore securevault.pruebas.PruebasRed
+    }
     if ($LASTEXITCODE -ne 0) {
         $fallaron += 'red'
         Get-ChildItem -LiteralPath $output -Filter '*.log' -File | ForEach-Object {

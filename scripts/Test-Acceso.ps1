@@ -2,6 +2,7 @@ param([switch]$ConMysql)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
+$jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
 if (-not $env:JAVA_HOME) { throw 'JAVA_HOME debe apuntar al JDK 8.' }
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
@@ -28,13 +29,13 @@ try {
     $sources += Join-Path $root 'tests\securevault\core\persistencia\PruebasControlAcceso.java'
     $sources += Join-Path $root 'tests\securevault\core\persistencia\PruebasAccesoJdbc.java'
     $sources += Join-Path $root 'tests\securevault\common\seguridad\PruebasCredencialLecturaUnica.java'
-    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
+    & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de acceso.' }
-    & $java -cp "$output;$junit" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasControlAcceso `
+    & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasControlAcceso `
         securevault.common.seguridad.PruebasCredencialLecturaUnica
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de control de acceso.' }
     if ($ConMysql) {
-        & $java -cp "$output;$driver;$junit" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasAccesoJdbc
+        & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore securevault.core.persistencia.PruebasAccesoJdbc
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas JDBC de acceso.' }
     }
 } finally {

@@ -32,11 +32,25 @@ public final class SolicitudTransporte {
         return solicitud;
     }
 
-    /** Respuesta temporal de denegacion: aun no hay autenticacion ni operaciones de negocio. */
+    public UUID obtenerIdentificadorSolicitud() {
+        return identificadorSolicitud;
+    }
+
+    public AccionProtocolo obtenerAccion() {
+        return accion;
+    }
+
+    /** Denegacion por defecto para operaciones que aun no estan habilitadas. */
     public byte[] crearRespuestaNoDisponible() {
-        String respuesta = "{\"version\":1,\"requestId\":\"" + identificadorSolicitud
-                + "\",\"code\":\"" + CodigoRespuesta.UNAVAILABLE.name() + "\"}";
-        return respuesta.getBytes(StandardCharsets.UTF_8);
+        return crearRespuestaRechazo(CodigoRespuesta.UNAVAILABLE);
+    }
+
+    public byte[] crearRespuestaRechazo(CodigoRespuesta codigo) {
+        if (codigo == null || codigo.esExitoso()) {
+            throw new IllegalArgumentException("Codigo de rechazo requerido");
+        }
+        return ("{\"version\":1,\"requestId\":\"" + identificadorSolicitud
+                + "\",\"code\":\"" + codigo.name() + "\"}").getBytes(StandardCharsets.UTF_8);
     }
 
     public boolean esRespuestaNoDisponible(byte[] respuesta) {

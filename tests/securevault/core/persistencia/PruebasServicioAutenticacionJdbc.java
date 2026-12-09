@@ -23,7 +23,7 @@ import securevault.core.persistencia.ResultadoAutenticacion.Estado;
 import securevault.core.seguridad.CifradoReposo;
 import securevault.core.seguridad.RegistroIv;
 
-/** Pruebas con una cadena de laboratorio vacia; no conserva eventos, fallos ni cambios de cabeza. */
+/** Pruebas sobre la cadena de laboratorio; no conserva sus propios cambios de eventos, fallos ni cabeza. */
 public final class PruebasServicioAutenticacionJdbc {
     private static final UUID INSTALACION = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final String USUARIO_PRUEBA = "operador_prueba";
@@ -31,6 +31,7 @@ public final class PruebasServicioAutenticacionJdbc {
     private ServicioAutenticacion servicio;
     private BitacoraSeguridadJdbc bitacora;
     private long instante;
+    private long secuenciaInicial;
 
     @Before
     public void preparar() throws SQLException, GeneralSecurityException {
@@ -49,8 +50,9 @@ public final class PruebasServicioAutenticacionJdbc {
         servicio = new ServicioAutenticacion(conexiones, cifrado, INSTALACION, reloj);
         bitacora = new BitacoraSeguridadJdbc(INSTALACION);
         try (Connection conexion = conexiones.abrir()) {
-            assertEquals("Se requiere bitacora de pruebas vacia; no borrar datos", 0L, contarEventos(conexion));
-            assertEquals(0L, consultarSecuencia(conexion));
+            secuenciaInicial = consultarSecuencia(conexion);
+            assertEquals("La secuencia inicial debe coincidir con los eventos; no borrar datos",
+                    secuenciaInicial, contarEventos(conexion));
         }
     }
 
@@ -60,18 +62,19 @@ public final class PruebasServicioAutenticacionJdbc {
             try {
                 bitacora.registrar(conexion, crearEvento());
                 bitacora.registrar(conexion, crearEvento());
-                assertEquals(2L, consultarSecuencia(conexion));
-                assertEquals(2L, contarEventos(conexion));
+                assertEquals(secuenciaInicial + 2, consultarSecuencia(conexion));
+                assertEquals(secuenciaInicial + 2, contarEventos(conexion));
                 assertEquals(1L, contarCoincidencias(conexion, "SELECT COUNT(*) FROM bitacora_seguridad segundo "
                         + "JOIN bitacora_seguridad primero ON segundo.hash_previo=primero.hash_evento "
-                        + "WHERE segundo.secuencia=2 AND primero.secuencia=1"));
+                        + "WHERE segundo.secuencia=" + (secuenciaInicial + 2)
+                        + " AND primero.secuencia=" + (secuenciaInicial + 1)));
             } finally {
                 conexion.rollback();
             }
         }
         try (Connection conexion = conexiones.abrir()) {
-            assertEquals(0L, consultarSecuencia(conexion));
-            assertEquals(0L, contarEventos(conexion));
+            assertEquals(secuenciaInicial, consultarSecuencia(conexion));
+            assertEquals(secuenciaInicial, contarEventos(conexion));
         }
     }
 
@@ -85,7 +88,7 @@ public final class PruebasServicioAutenticacionJdbc {
                     assertEquals(1, actualizacion.executeUpdate());
                 }
                 comprobarCadenaRechazada(conexion);
-                assertEquals(1L, contarEventos(conexion));
+                assertEquals(secuenciaInicial + 1, contarEventos(conexion));
             } finally {
                 conexion.rollback();
             }
@@ -98,15 +101,17 @@ public final class PruebasServicioAutenticacionJdbc {
             try {
                 try (PreparedStatement insercion = conexion.prepareStatement(
                         "INSERT INTO bitacora_seguridad(secuencia,instante_utc,accion,resultado,motivo,"
-                        + "hash_previo,hash_evento) VALUES (1,1,'LOGIN','OK','MFA_CONFIRMADA',"
+                        + "hash_previo,hash_evento) VALUES (?,1,'LOGIN','OK','MFA_CONFIRMADA',"
                         + "UNHEX(REPEAT('00',32)),UNHEX(REPEAT('00',32)))");
                         PreparedStatement actualizacion = conexion.prepareStatement(
-                                "UPDATE cabeza_bitacora SET secuencia=1 WHERE id=1")) {
+                                "UPDATE cabeza_bitacora SET secuencia=? WHERE id=1")) {
+                    insercion.setLong(1, secuenciaInicial + 1);
+                    actualizacion.setLong(1, secuenciaInicial + 1);
                     assertEquals(1, insercion.executeUpdate());
                     assertEquals(1, actualizacion.executeUpdate());
                 }
                 comprobarCadenaRechazada(conexion);
-                assertEquals(1L, contarEventos(conexion));
+                assertEquals(secuenciaInicial + 1, contarEventos(conexion));
             } finally {
                 conexion.rollback();
             }
@@ -133,7 +138,7 @@ public final class PruebasServicioAutenticacionJdbc {
             }
             try {
                 bitacora.registrar(segunda, crearEvento());
-                assertEquals(1L, consultarSecuencia(segunda));
+                assertEquals(secuenciaInicial + 1, consultarSecuencia(segunda));
             } finally {
                 segunda.rollback();
             }
@@ -152,7 +157,8 @@ public final class PruebasServicioAutenticacionJdbc {
                 assertFalse(acceso.obtenerUsuarioConfirmado().esAceptado());
                 assertFalse(solicitud.obtenerCredencial().consumir().esAceptado());
                 assertEquals(1L, contarCoincidencias(conexion, "SELECT COUNT(*) FROM bitacora_seguridad "
-                        + "WHERE actor_id IS NULL AND motivo='CREDENCIALES_RECHAZADAS'"));
+                        + "WHERE actor_id IS NULL AND motivo='CREDENCIALES_RECHAZADAS' AND secuencia>"
+                        + secuenciaInicial));
             } finally {
                 conexion.rollback();
             }
@@ -173,7 +179,7 @@ public final class PruebasServicioAutenticacionJdbc {
                 AccesoUsuarioJdbc cuenta = AccesoUsuarioJdbc.bloquearPorNombre(conexion, USUARIO_PRUEBA).obtenerValor();
                 assertEquals(ControlIntentosAcceso.MAX_FALLOS_CONTRASENA,
                         cuenta.consultarControl(instante).obtenerFallosContrasena());
-                assertEquals(6L, contarEventos(conexion));
+                assertEquals(secuenciaInicial + 6, contarEventos(conexion));
             } finally {
                 conexion.rollback();
             }
@@ -189,7 +195,7 @@ public final class PruebasServicioAutenticacionJdbc {
                 ResultadoAutenticacion acceso = servicio.procesarEnTransaccion(conexion, solicitud);
                 assertEquals(Estado.VERIFICACION_RECHAZADA, acceso.obtenerEstado());
                 assertFalse(acceso.obtenerUsuarioConfirmado().esAceptado());
-                assertEquals(1L, contarEventos(conexion));
+                assertEquals(secuenciaInicial + 1, contarEventos(conexion));
             } finally {
                 conexion.rollback();
             }
@@ -210,7 +216,7 @@ public final class PruebasServicioAutenticacionJdbc {
                     } catch (GeneralSecurityException excepcion) {
                         assertTrue(cuenta.consultarVerificacion(verificacion.obtenerIdentificador(), instante)
                                 .esAceptado());
-                        assertEquals(0L, contarEventos(conexion));
+                        assertEquals(secuenciaInicial, contarEventos(conexion));
                     }
                 }
             } finally {
@@ -235,7 +241,7 @@ public final class PruebasServicioAutenticacionJdbc {
             bitacora.registrar(conexion, crearEvento());
             fail("No debe extender una cadena alterada");
         } catch (GeneralSecurityException excepcion) {
-            assertEquals(1L, consultarSecuencia(conexion));
+            assertEquals(secuenciaInicial + 1, consultarSecuencia(conexion));
         }
     }
 
