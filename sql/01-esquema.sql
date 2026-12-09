@@ -13,13 +13,38 @@ CREATE TABLE usuarios (
     nombre_usuario VARCHAR(64) NOT NULL UNIQUE,
     rol_id TINYINT UNSIGNED NOT NULL,
     activo BOOLEAN NOT NULL DEFAULT FALSE,
-    sal BINARY(16) NOT NULL,
+    sal_contrasena BINARY(16) NOT NULL,
     hash_contrasena BINARY(32) NOT NULL,
-    iteraciones INT UNSIGNED NOT NULL,
-    version_kdf SMALLINT UNSIGNED NOT NULL,
+    iteraciones_pbkdf2 INT UNSIGNED NOT NULL,
+    version_derivacion_contrasena SMALLINT UNSIGNED NOT NULL,
     semilla_totp_cifrada VARBINARY(512) NOT NULL,
-    ultimo_contador_totp BIGINT NULL,
+    ultimo_intervalo_totp_aceptado BIGINT NULL,
     FOREIGN KEY (rol_id) REFERENCES roles(id)
+) ENGINE=InnoDB;
+
+-- Identificador de 128 bits aleatorios, representado con 32 caracteres hexadecimales.
+CREATE TABLE verificaciones_mfa_acceso (
+    id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    usuario_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    creada_utc BIGINT NOT NULL,
+    vence_utc BIGINT NOT NULL,
+    intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    completada_utc BIGINT NULL,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    INDEX idx_verificacion_usuario (usuario_id, vence_utc),
+    INDEX idx_verificacion_vence (vence_utc),
+    CHECK (vence_utc > creada_utc),
+    CHECK (intentos_fallidos <= 3),
+    CHECK (completada_utc IS NULL OR (completada_utc >= creada_utc AND completada_utc < vence_utc))
+) ENGINE=InnoDB;
+
+-- Una fila por cuenta conocida; las cuotas se coordinan bajo bloqueo en el servicio de autenticacion.
+CREATE TABLE control_intentos_acceso (
+    usuario_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    intentos_contrasena_fallidos SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    intentos_mfa_fallidos SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    inicio_ventana_utc BIGINT NOT NULL,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE ordenes (
@@ -58,7 +83,7 @@ CREATE TABLE respaldos (
 ) ENGINE=InnoDB;
 
 CREATE TABLE tokens_revocados (
-    jti CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    identificador_token CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     vence_utc BIGINT NOT NULL,
     INDEX idx_token_vence (vence_utc)
 ) ENGINE=InnoDB;

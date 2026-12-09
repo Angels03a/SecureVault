@@ -50,7 +50,7 @@ public final class ConexionesMysql {
         return new ConexionesMysql(esquema, puerto, propiedades(usuario));
     }
 
-    private static Properties propiedades(String usuario) {
+    static Properties propiedades(String usuario) {
         Path confianza = Paths.get(ConfiguracionEntorno.obtenerValorObligatorio("SV_DB_TRUSTSTORE"));
         if (!Files.isRegularFile(confianza)) {
             throw new ConfiguracionInvalidaException("Almacen de confianza MySQL no disponible");

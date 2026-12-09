@@ -1,0 +1,211 @@
+package securevault.core.persistencia;
+
+import java.io.Console;
+import java.security.GeneralSecurityException;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.Arrays;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import securevault.common.configuracion.ConfiguracionEntorno;
+import securevault.common.protocolo.ResultadoOperacion;
+import securevault.common.transport.DiagnosticoFallo;
+import securevault.core.seguridad.CampoCifrado;
+import securevault.core.seguridad.CifradoReposo;
+import securevault.core.seguridad.DerivadorContrasenas;
+import securevault.core.seguridad.VerificadorTotp;
+
+/** Herramienta administrativa separada del Core operativo. Requiere una consola privada. */
+public final class AprovisionarUsuario {
+    private static final Logger REGISTRO = Logger.getLogger(AprovisionarUsuario.class.getName());
+    private static final String ALFABETO_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    private static final String SQL_INSERTAR = "INSERT INTO usuarios(id,nombre_usuario,rol_id,activo,"
+            + "sal_contrasena,hash_contrasena,iteraciones_pbkdf2,version_derivacion_contrasena,semilla_totp_cifrada,"
+            + "ultimo_intervalo_totp_aceptado) "
+            + "SELECT ?,?,id,TRUE,?,?,?,?,?,? FROM roles WHERE nombre=?";
+
+    private AprovisionarUsuario() {
+    }
+
+    public static void main(String[] args) {
+        Console consola = System.console();
+        boolean creado = false;
+        if (consola != null) {
+            try {
+                creado = solicitarUsuario(consola);
+            } catch (SQLException | GeneralSecurityException | RuntimeException excepcion) {
+                DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Aprovisionamiento no confirmado", excepcion);
+            }
+        }
+        if (!creado) {
+            REGISTRO.warning("No se confirmo el alta; requiere consola y revision administrativa");
+            System.exit(1);
+        }
+    }
+
+    private static boolean solicitarUsuario(Console consola) throws SQLException, GeneralSecurityException {
+        String usuario = consola.readLine("Nombre de usuario (ASCII, 3-64 caracteres): ");
+        String rol = consola.readLine("Rol (OPERADOR, SUPERVISOR, AUDITOR): ");
+        boolean creado = false;
+        if (usuario != null && usuario.matches("[A-Za-z0-9._-]{3,64}")
+                && ("OPERADOR".equals(rol) || "SUPERVISOR".equals(rol) || "AUDITOR".equals(rol))) {
+            char[] contrasena = consola.readPassword("Contrasena nueva (15-128 caracteres): ");
+            char[] confirmacion = consola.readPassword("Confirmar contrasena: ");
+            try {
+                if (contrasena != null && contrasena.length >= 15 && contrasena.length <= 128
+                        && Arrays.equals(contrasena, confirmacion)) {
+                    limpiar(confirmacion);
+                    creado = prepararAlta(consola, usuario, rol, contrasena);
+                }
+            } finally {
+                limpiar(contrasena);
+                limpiar(confirmacion);
+            }
+        }
+        return creado;
+    }
+
+    // Los cuatro parametros evitan un contenedor artificial de la contrasena de lectura limitada.
+    private static boolean prepararAlta(Console consola, String usuario, String rol, char[] contrasena)
+            throws SQLException, GeneralSecurityException {
+        ConexionesMysql conexiones = ConexionesMysql.cargar();
+        conexiones.verificar();
+        CifradoReposo cifrado = CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
+        DerivadorContrasenas derivador = new DerivadorContrasenas();
+        VerificadorTotp totp = new VerificadorTotp(Clock.systemUTC());
+        byte[] sal = derivador.generarSal();
+        byte[] semilla = totp.generarSemilla();
+        UUID identificador = UUID.randomUUID();
+        boolean creado = false;
+        try {
+            ResultadoOperacion<byte[]> hash = derivador.derivar(contrasena, sal,
+                    DerivadorContrasenas.ITERACIONES_PBKDF2);
+            limpiar(contrasena);
+            if (hash.esAceptado()) {
+                try {
+                    ResultadoOperacion<byte[]> sobre = cifrado.cifrar(CampoCifrado.SEMILLA_TOTP, identificador, semilla);
+                    if (sobre.esAceptado()) {
+                        ResultadoOperacion<Long> intervalo = confirmarAutenticador(consola, semilla, totp);
+                        if (intervalo.esAceptado()) {
+                            creado = insertar(consola, new AltaUsuario(identificador, usuario, rol, sal,
+                                    hash.obtenerValor(), sobre.obtenerValor(), intervalo.obtenerValor()));
+                        }
+                    }
+                } finally {
+                    Arrays.fill(hash.obtenerValor(), (byte) 0);
+                }
+            }
+        } finally {
+            Arrays.fill(sal, (byte) 0);
+            Arrays.fill(semilla, (byte) 0);
+        }
+        return creado;
+    }
+
+    private static ResultadoOperacion<Long> confirmarAutenticador(Console consola, byte[] semilla, VerificadorTotp totp)
+            throws GeneralSecurityException {
+        char[] base32 = codificarSemilla(semilla);
+        try {
+            consola.printf("Importar manualmente en un autenticador independiente (TOTP, SHA1, 6 digitos, 30 s):%n");
+            consola.writer().write(base32);
+            consola.printf("%nNo fotografiar, copiar ni registrar esta semilla.%n");
+        } finally {
+            limpiar(base32);
+        }
+        char[] codigo = consola.readPassword("Codigo generado por el autenticador: ");
+        ResultadoOperacion<Long> confirmado;
+        try {
+            confirmado = totp.verificar(semilla, codigo, -1);
+        } finally {
+            limpiar(codigo);
+        }
+        return confirmado;
+    }
+
+    private static char[] codificarSemilla(byte[] semilla) {
+        char[] base32 = new char[semilla.length * Byte.SIZE / 5];
+        int acumulado = 0;
+        int bits = 0;
+        int posicion = 0;
+        for (byte valor : semilla) {
+            acumulado = (acumulado << Byte.SIZE) | (valor & 0xff);
+            bits += Byte.SIZE;
+            while (bits >= 5) {
+                bits -= 5;
+                base32[posicion++] = ALFABETO_BASE32.charAt((acumulado >>> bits) & 31);
+            }
+        }
+        return base32;
+    }
+
+    private static boolean insertar(Console consola, AltaUsuario alta) throws SQLException {
+        String esquema = ConfiguracionEntorno.obtenerValorObligatorio("SV_DB_SCHEMA");
+        int puerto = ConfiguracionEntorno.obtenerPuertoObligatorio("SV_DB_PORT");
+        Properties propiedades = ConexionesMysql.propiedades("root");
+        char[] claveAdministrativa = consola.readPassword("Contrasena administrativa de MySQL: ");
+        boolean creado = false;
+        try {
+            if (claveAdministrativa != null && claveAdministrativa.length > 0) {
+                // JDBC exige String para esta propiedad; limitar su vida y no registrar su valor.
+                propiedades.setProperty("password", new String(claveAdministrativa));
+                try (Connection conexion = DriverManager.getConnection(
+                        "jdbc:mysql://127.0.0.1:" + puerto + "/" + esquema, propiedades);
+                        PreparedStatement insercion = conexion.prepareStatement(SQL_INSERTAR)) {
+                    alta.vincular(insercion);
+                    creado = insercion.executeUpdate() == 1;
+                }
+            }
+        } finally {
+            propiedades.clear();
+            limpiar(claveAdministrativa);
+        }
+        if (creado) {
+            consola.printf("Usuario creado. No se ha emitido un token de acceso.%n");
+        }
+        return creado;
+    }
+
+    private static void limpiar(char[] secreto) {
+        if (secreto != null) {
+            Arrays.fill(secreto, '\0');
+        }
+    }
+
+    private static final class AltaUsuario {
+        private final UUID identificador;
+        private final String usuario;
+        private final String rol;
+        private final byte[] sal;
+        private final byte[] hash;
+        private final byte[] semillaCifrada;
+        private final long intervaloAceptado;
+
+        AltaUsuario(UUID identificador, String usuario, String rol, byte[] sal, byte[] hash,
+                byte[] semillaCifrada, long intervaloAceptado) {
+            this.identificador = identificador;
+            this.usuario = usuario;
+            this.rol = rol;
+            this.sal = sal;
+            this.hash = hash;
+            this.semillaCifrada = semillaCifrada;
+            this.intervaloAceptado = intervaloAceptado;
+        }
+
+        void vincular(PreparedStatement insercion) throws SQLException {
+            insercion.setString(1, identificador.toString());
+            insercion.setString(2, usuario);
+            insercion.setBytes(3, sal);
+            insercion.setBytes(4, hash);
+            insercion.setInt(5, DerivadorContrasenas.ITERACIONES_PBKDF2);
+            insercion.setInt(6, DerivadorContrasenas.VERSION_DERIVACION);
+            insercion.setBytes(7, semillaCifrada);
+            insercion.setLong(8, intervaloAceptado);
+            insercion.setString(9, rol);
+        }
+    }
+}
