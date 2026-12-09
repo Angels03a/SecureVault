@@ -177,7 +177,7 @@ public final class ConexionesMysql {
     }
 
     /** Conserva el fallo original aun cuando tambien falle el rollback. */
-    void revertir(Connection conexion, SQLException causa) {
+    void revertir(Connection conexion, Exception causa) {
         try {
             conexion.rollback();
         } catch (SQLException falloRollback) {

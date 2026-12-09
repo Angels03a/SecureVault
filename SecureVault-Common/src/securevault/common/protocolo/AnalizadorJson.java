@@ -1,5 +1,6 @@
 package securevault.common.protocolo;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -10,6 +11,7 @@ final class AnalizadorJson {
     private static final int MAX_PROFUNDIDAD = 12;
     private static final int MAX_CAMPOS = 128;
     private static final int MAX_NOMBRE = 128;
+    private static final char[] CADENA_OMITIDA = new char[0];
     private static final Pattern FORMATO_UUID = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -22,6 +24,11 @@ final class AnalizadorJson {
     private boolean tieneToken;
     private boolean tieneVersion;
     private boolean tienePayload;
+    private boolean esLecturaAcceso;
+    private String nombreUsuario;
+    private String identificadorVerificacion;
+    private char[] contrasena;
+    private char[] codigoTotp;
 
     AnalizadorJson(char[] entrada) {
         this.entrada = entrada;
@@ -38,23 +45,88 @@ final class AnalizadorJson {
         return solicitud;
     }
 
+    ResultadoOperacion<SolicitudAutenticacion> interpretarAutenticacion() {
+        esLecturaAcceso = true;
+        ResultadoOperacion<SolicitudAutenticacion> solicitud = ResultadoOperacion.rechazado();
+        try {
+            if (interpretarSolicitud().esAceptado()) {
+                solicitud = construirSolicitudAcceso();
+            }
+        } finally {
+            limpiarCredenciales();
+        }
+        return solicitud;
+    }
+
+    private ResultadoOperacion<SolicitudAutenticacion> construirSolicitudAcceso() {
+        ResultadoOperacion<SolicitudAutenticacion> solicitud = ResultadoOperacion.rechazado();
+        if (accion == AccionProtocolo.LOGIN && esPayloadLoginValido()) {
+            solicitud = ResultadoOperacion.aceptado(
+                    new SolicitudAutenticacion(identificador, accion, nombreUsuario, contrasena));
+            contrasena = null;
+        } else if (accion == AccionProtocolo.MFA_VERIFY && esPayloadMfaValido()) {
+            solicitud = ResultadoOperacion.aceptado(
+                    new SolicitudAutenticacion(identificador, accion, identificadorVerificacion, codigoTotp));
+            codigoTotp = null;
+        }
+        return solicitud;
+    }
+
+    private boolean esPayloadLoginValido() {
+        return nombreUsuario != null && nombreUsuario.matches("[A-Za-z0-9._-]{3,64}")
+                && contrasena != null && contrasena.length > 0
+                && identificadorVerificacion == null && codigoTotp == null;
+    }
+
+    private boolean esPayloadMfaValido() {
+        boolean valido = identificadorVerificacion != null && identificadorVerificacion.matches("[0-9a-f]{32}")
+                && codigoTotp != null && codigoTotp.length == 6 && nombreUsuario == null && contrasena == null;
+        if (valido) {
+            for (char digito : codigoTotp) {
+                valido = valido && digito >= '0' && digito <= '9';
+            }
+        }
+        return valido;
+    }
+
+    private void limpiarCredenciales() {
+        if (contrasena != null) {
+            Arrays.fill(contrasena, '\0');
+        }
+        if (codigoTotp != null) {
+            Arrays.fill(codigoTotp, '\0');
+        }
+    }
+
     private void leerObjeto(int profundidad) {
         exigir('{');
         Set<String> nombres = new HashSet<>();
         boolean tieneCampos = esValido && !consumir('}');
         while (esValido && tieneCampos) {
-            String nombre = leerCadena(MAX_NOMBRE);
-            esValido = esValido && nombres.size() < MAX_CAMPOS && nombres.add(nombre);
-            exigir(':');
-            if (esValido && profundidad == 1) {
-                leerCampoRaiz(nombre);
-            } else if (esValido) {
-                leerValor(profundidad);
-            }
+            leerCampoObjeto(profundidad, nombres);
             tieneCampos = esValido && consumir(',');
             if (!tieneCampos) {
                 exigir('}');
             }
+        }
+    }
+
+    private void leerCampoObjeto(int profundidad, Set<String> nombres) {
+        String nombre = leerCadena(MAX_NOMBRE);
+        esValido = esValido && nombres.size() < MAX_CAMPOS && nombres.add(nombre);
+        exigir(':');
+        if (esValido) {
+            interpretarCampo(nombre, profundidad);
+        }
+    }
+
+    private void interpretarCampo(String nombre, int profundidad) {
+        if (profundidad == 1) {
+            leerCampoRaiz(nombre);
+        } else if (esLecturaAcceso && profundidad == 2) {
+            leerCampoAcceso(nombre);
+        } else {
+            leerValor(profundidad);
         }
     }
 
@@ -88,6 +160,26 @@ final class AnalizadorJson {
             case "payload":
                 leerObjeto(2);
                 tienePayload = esValido;
+                break;
+            default:
+                esValido = false;
+                break;
+        }
+    }
+
+    private void leerCampoAcceso(String nombre) {
+        switch (nombre) {
+            case "usuario":
+                nombreUsuario = leerCadena(64);
+                break;
+            case "contrasena":
+                contrasena = leerCadenaEnArreglo(128);
+                break;
+            case "challengeId":
+                identificadorVerificacion = leerCadena(32);
+                break;
+            case "totp":
+                codigoTotp = leerCadenaEnArreglo(6);
                 break;
             default:
                 esValido = false;
@@ -136,36 +228,57 @@ final class AnalizadorJson {
     }
 
     private String leerCadena(int maximo) {
-        exigir('"');
-        StringBuilder cadena = null;
-        if (maximo > 0) {
-            cadena = new StringBuilder();
+        String valor = "";
+        if (maximo == 0) {
+            exigir('"');
+            leerCaracteresCadena(CADENA_OMITIDA);
+        } else {
+            char[] caracteres = leerCadenaEnArreglo(maximo);
+            try {
+                valor = new String(caracteres);
+            } finally {
+                Arrays.fill(caracteres, '\0');
+            }
         }
+        return valor;
+    }
+
+    private char[] leerCadenaEnArreglo(int maximo) {
+        exigir('"');
+        char[] buffer = new char[maximo];
+        char[] caracteres = new char[0];
+        try {
+            leerCaracteresCadena(buffer);
+            if (esValido && maximo > 0) {
+                caracteres = Arrays.copyOf(buffer, longitudCadena);
+            }
+        } finally {
+            Arrays.fill(buffer, '\0');
+        }
+        return caracteres;
+    }
+
+    private void leerCaracteresCadena(char[] buffer) {
         longitudCadena = 0;
         boolean esperaBajo = false;
         while (esValido && posicion < entrada.length && entrada[posicion] != '"') {
             char caracter = leerCaracterCadena();
             esValido = esValido && validarParUnicode(caracter, esperaBajo);
             esperaBajo = Character.isHighSurrogate(caracter);
-            longitudCadena++;
-            if (cadena != null) {
-                esValido = esValido && longitudCadena <= maximo;
-                if (esValido) {
-                    cadena.append(caracter);
-                }
+            if (buffer.length > 0) {
+                guardarCaracter(buffer, caracter);
             }
+            longitudCadena++;
         }
         esValido = esValido && !esperaBajo;
-        // No omitir espacios: dentro de una cadena son parte de su contenido.
-        esValido = esValido && posicion < entrada.length && entrada[posicion] == '"';
+        esValido = esValido && consumirDirecto('"');
+    }
+
+    private void guardarCaracter(char[] buffer, char caracter) {
+        esValido = esValido && longitudCadena < buffer.length;
         if (esValido) {
-            posicion++;
+            buffer[longitudCadena] = caracter;
         }
-        String valor = "";
-        if (cadena != null) {
-            valor = cadena.toString();
-        }
-        return valor;
     }
 
     private boolean validarParUnicode(char caracter, boolean esperaBajo) {
