@@ -97,6 +97,15 @@ public final class RespuestaTransporte implements AutoCloseable {
         return contenido;
     }
 
+    /** Solo Core debe confirmar el cierre despues del commit de revocacion. */
+    public static byte[] crearCierreSesion(SolicitudTransporte solicitud) {
+        if (solicitud.obtenerAccion() != AccionProtocolo.LOGOUT) {
+            throw new IllegalArgumentException("Accion de cierre de sesion requerida");
+        }
+        return ("{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
+                + "\",\"code\":\"OK\"}").getBytes(StandardCharsets.US_ASCII);
+    }
+
     private static String crearInicio(SolicitudTransporte solicitud) {
         return "{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
                 + "\",\"code\":\"OK\",\"payload\":{";
@@ -107,7 +116,10 @@ public final class RespuestaTransporte implements AutoCloseable {
         ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
         if (solicitud != null && respuesta != null && respuesta.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL) {
             interpretada = interpretarRechazo(respuesta, solicitud);
-            if (!interpretada.esAceptado() && !solicitud.obtenerAccion().requiereToken()) {
+            if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT
+                    && Arrays.equals(respuesta, crearCierreSesion(solicitud))) {
+                interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0, null));
+            } else if (!interpretada.esAceptado() && !solicitud.obtenerAccion().requiereToken()) {
                 ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
                 if (lectura.esAceptado()) {
                     char[] caracteres = lectura.obtenerValor();
@@ -135,9 +147,14 @@ public final class RespuestaTransporte implements AutoCloseable {
     }
 
     private static boolean esRechazoPermitido(CodigoRespuesta codigo, SolicitudTransporte solicitud) {
-        return codigo == CodigoRespuesta.UNAVAILABLE || (!solicitud.obtenerAccion().requiereToken()
-                && (codigo == CodigoRespuesta.INVALID_REQUEST || codigo == CodigoRespuesta.UNAUTHENTICATED
-                || codigo == CodigoRespuesta.RATE_LIMITED));
+        boolean permitido = codigo == CodigoRespuesta.UNAVAILABLE || codigo == CodigoRespuesta.INVALID_REQUEST
+                || codigo == CodigoRespuesta.UNAUTHENTICATED;
+        if (solicitud.obtenerAccion().requiereToken()) {
+            permitido = permitido || codigo == CodigoRespuesta.FORBIDDEN;
+        } else {
+            permitido = permitido || codigo == CodigoRespuesta.RATE_LIMITED;
+        }
+        return permitido;
     }
 
     private static ResultadoOperacion<RespuestaTransporte> interpretarExito(char[] respuesta,

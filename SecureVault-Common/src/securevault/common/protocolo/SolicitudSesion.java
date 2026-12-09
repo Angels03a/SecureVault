@@ -1,0 +1,90 @@
+package securevault.common.protocolo;
+
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import securevault.common.seguridad.CredencialLecturaUnica;
+
+/** Token de lectura unica; no acredita identidad ni valida el payload de negocio. */
+public final class SolicitudSesion implements AutoCloseable {
+    private static final Pattern FORMATO_TOKEN = Pattern.compile(LimitesProtocolo.FORMATO_TOKEN_SESION);
+    private final SolicitudTransporte transporte;
+    private final CredencialLecturaUnica tokenSesion;
+
+    SolicitudSesion(SolicitudTransporte transporte, char[] token) {
+        this.transporte = transporte;
+        tokenSesion = new CredencialLecturaUnica(token);
+    }
+
+    /** LOGOUT exige payload vacio; los demas esquemas se cierran antes de habilitar negocio. */
+    public static ResultadoOperacion<SolicitudSesion> interpretar(byte[] cuerpo) {
+        ResultadoOperacion<SolicitudSesion> solicitud = ResultadoOperacion.rechazado();
+        if (cuerpo != null && cuerpo.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE) {
+            ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(cuerpo);
+            if (lectura.esAceptado()) {
+                char[] caracteres = lectura.obtenerValor();
+                try {
+                    solicitud = new AnalizadorJson(caracteres).interpretarSesion();
+                    if (solicitud.esAceptado() && cuerpo.length > LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL
+                            && solicitud.obtenerValor().transporte.obtenerAccion() != AccionProtocolo.CREATE_ORDER) {
+                        solicitud.obtenerValor().close();
+                        solicitud = ResultadoOperacion.rechazado();
+                    }
+                } finally {
+                    Arrays.fill(caracteres, '\0');
+                }
+            }
+        }
+        return solicitud;
+    }
+
+    /** Consume el token transferido; el llamador conserva la responsabilidad de limpiar la trama. */
+    public static ResultadoOperacion<byte[]> crearLogout(UUID solicitud, CredencialLecturaUnica token) {
+        ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
+        if (token != null) {
+            try (CredencialLecturaUnica lecturaUnica = token) {
+                ResultadoOperacion<char[]> lectura = lecturaUnica.consumir();
+                if (lectura.esAceptado()) {
+                    char[] caracteres = lectura.obtenerValor();
+                    try {
+                        if (solicitud != null && caracteres.length <= LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION
+                                && FORMATO_TOKEN.matcher(CharBuffer.wrap(caracteres)).matches()) {
+                            trama = ResultadoOperacion.aceptado(codificarLogout(solicitud, caracteres));
+                        }
+                    } finally {
+                        Arrays.fill(caracteres, '\0');
+                    }
+                }
+            }
+        }
+        return trama;
+    }
+
+    private static byte[] codificarLogout(UUID solicitud, char[] token) {
+        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud
+                + "\",\"action\":\"LOGOUT\",\"token\":\"").getBytes(StandardCharsets.US_ASCII);
+        byte[] sufijo = "\",\"payload\":{}}".getBytes(StandardCharsets.US_ASCII);
+        byte[] trama = new byte[prefijo.length + token.length + sufijo.length];
+        System.arraycopy(prefijo, 0, trama, 0, prefijo.length);
+        for (int indice = 0; indice < token.length; indice++) {
+            trama[prefijo.length + indice] = (byte) token[indice];
+        }
+        System.arraycopy(sufijo, 0, trama, prefijo.length + token.length, sufijo.length);
+        return trama;
+    }
+
+    public SolicitudTransporte obtenerTransporte() {
+        return transporte;
+    }
+
+    public ResultadoOperacion<char[]> consumirToken() {
+        return tokenSesion.consumir();
+    }
+
+    @Override
+    public void close() {
+        tokenSesion.close();
+    }
+}

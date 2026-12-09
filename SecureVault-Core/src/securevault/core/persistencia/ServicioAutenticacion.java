@@ -2,8 +2,6 @@ package securevault.core.persistencia;
 
 import java.security.GeneralSecurityException;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Arrays;
@@ -101,7 +99,7 @@ final class ServicioAutenticacion {
         ResultadoAutenticacion acceso;
         if (usuario.esAceptado()) {
             AccesoUsuarioJdbc cuenta = usuario.obtenerValor();
-            acceso = comprobarContrasena(cuenta, solicitud, consultarRol(conexion, cuenta));
+            acceso = comprobarContrasena(cuenta, solicitud, cuenta.consultarRol());
         } else {
             derivarContrasenaFicticia(solicitud.obtenerCredencial());
             acceso = new ResultadoAutenticacion(Estado.CREDENCIALES_RECHAZADAS, null, null, null);
@@ -156,7 +154,7 @@ final class ServicioAutenticacion {
                     identificadorUsuario.obtenerValor());
             if (usuario.esAceptado()) {
                 AccesoUsuarioJdbc cuenta = usuario.obtenerValor();
-                acceso = comprobarMfa(cuenta, solicitud, consultarRol(conexion, cuenta));
+                acceso = comprobarMfa(cuenta, solicitud, cuenta.consultarRol());
             }
         }
         return acceso;
@@ -192,21 +190,6 @@ final class ServicioAutenticacion {
             cuenta.registrarFalloMfa(identificadorVerificacion, instanteConfirmacion);
         }
         return estado;
-    }
-
-    private static String consultarRol(Connection conexion, AccesoUsuarioJdbc cuenta) throws SQLException {
-        String rol;
-        try (PreparedStatement consulta = conexion.prepareStatement(
-                "SELECT r.nombre FROM usuarios u INNER JOIN roles r ON u.rol_id=r.id WHERE u.id=?")) {
-            consulta.setString(1, cuenta.obtenerIdentificadorUsuario().toString());
-            try (ResultSet filas = consulta.executeQuery()) {
-                if (!filas.next()) {
-                    throw new SQLException("Rol de cuenta bloqueada ausente");
-                }
-                rol = filas.getString(1);
-            }
-        }
-        return rol;
     }
 
     private long obtenerInstante() throws GeneralSecurityException {

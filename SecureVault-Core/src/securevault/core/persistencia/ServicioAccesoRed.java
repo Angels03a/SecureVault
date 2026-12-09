@@ -8,10 +8,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudAutenticacion;
+import securevault.common.protocolo.SolicitudSesion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.transport.DiagnosticoFallo;
 import securevault.core.seguridad.CifradoReposo;
@@ -22,11 +24,14 @@ public final class ServicioAccesoRed {
     private static final Logger REGISTRO = Logger.getLogger(ServicioAccesoRed.class.getName());
     private final ServicioAutenticacion autenticacion;
     private final ServicioTokenSesion tokens;
+    private final ServicioAutorizacion autorizacion;
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
 
-    private ServicioAccesoRed(ServicioAutenticacion autenticacion, ServicioTokenSesion tokens) {
+    private ServicioAccesoRed(ServicioAutenticacion autenticacion, ServicioTokenSesion tokens,
+            ServicioAutorizacion autorizacion) {
         this.autenticacion = autenticacion;
         this.tokens = tokens;
+        this.autorizacion = autorizacion;
     }
 
     /** Sin activacion explicita se conserva la denegacion de infraestructura. */
@@ -38,7 +43,8 @@ public final class ServicioAccesoRed {
             UUID instalacion = cargarInstalacion();
             ServicioTokenSesion tokens = ServicioTokenSesion.cargar(reloj);
             servicio = ResultadoOperacion.aceptado(new ServicioAccesoRed(
-                    new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens));
+                    new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens,
+                    new ServicioAutorizacion(conexiones, tokens, instalacion, reloj)));
         } else if (activacion != null && !"false".equals(activacion)) {
             throw new ConfiguracionInvalidaException("SV_AUTH_ENABLED debe ser true o false");
         }
@@ -72,6 +78,33 @@ public final class ServicioAccesoRed {
             } else {
                 respuesta = transporte.crearRespuestaRechazo(CodigoRespuesta.INVALID_REQUEST);
             }
+        } else {
+            respuesta = responderProtegida(transporte, cuerpo);
+        }
+        return respuesta;
+    }
+
+    private byte[] responderProtegida(SolicitudTransporte transporte, byte[] cuerpo) {
+        byte[] respuesta = transporte.crearRespuestaRechazo(CodigoRespuesta.INVALID_REQUEST);
+        ResultadoOperacion<SolicitudSesion> interpretada = SolicitudSesion.interpretar(cuerpo);
+        if (interpretada.esAceptado()) {
+            try (SolicitudSesion solicitud = interpretada.obtenerValor()) {
+                SolicitudTransporte metadatos = solicitud.obtenerTransporte();
+                if (transporte.obtenerIdentificadorSolicitud().equals(metadatos.obtenerIdentificadorSolicitud())
+                        && transporte.obtenerAccion() == metadatos.obtenerAccion()) {
+                    CodigoRespuesta codigo = autorizacion.procesar(solicitud);
+                    if (codigo == CodigoRespuesta.OK && transporte.obtenerAccion() == AccionProtocolo.LOGOUT) {
+                        respuesta = RespuestaTransporte.crearCierreSesion(transporte);
+                    } else if (!codigo.esExitoso()) {
+                        respuesta = transporte.crearRespuestaRechazo(codigo);
+                    } else {
+                        respuesta = transporte.crearRespuestaNoDisponible();
+                    }
+                }
+            } catch (RuntimeException excepcion) {
+                notificarFallo(excepcion);
+                respuesta = transporte.crearRespuestaNoDisponible();
+            }
         }
         return respuesta;
     }
@@ -97,7 +130,7 @@ public final class ServicioAccesoRed {
         long anterior = ultimoAviso.get();
         if ((anterior == Long.MIN_VALUE || ahora - anterior >= TimeUnit.SECONDS.toNanos(30))
                 && ultimoAviso.compareAndSet(anterior, ahora)) {
-            DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado al responder autenticacion",
+            DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado al responder control de acceso",
                     excepcion);
         }
     }

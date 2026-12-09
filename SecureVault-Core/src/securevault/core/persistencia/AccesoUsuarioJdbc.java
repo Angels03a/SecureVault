@@ -71,6 +71,23 @@ final class AccesoUsuarioJdbc {
         return identificadorUsuario;
     }
 
+    /** Consulta el rol vigente despues de bloquear la cuenta en la transaccion del llamador. */
+    String consultarRol() throws SQLException {
+        exigirTransaccion(conexion);
+        String rol;
+        try (PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT r.nombre FROM usuarios u INNER JOIN roles r ON u.rol_id=r.id WHERE u.id=?")) {
+            consulta.setString(1, identificadorUsuario.toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                if (!filas.next()) {
+                    throw new SQLException("Rol de cuenta bloqueada ausente");
+                }
+                rol = filas.getString(1);
+            }
+        }
+        return rol;
+    }
+
     /** Consume y limpia la contrasena; solo se leen sus columnas, no la semilla. */
     boolean verificarContrasena(CredencialLecturaUnica contrasena, DerivadorContrasenas derivador)
             throws SQLException, GeneralSecurityException {

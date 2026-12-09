@@ -1,6 +1,7 @@
 package securevault.pruebas;
 
 import java.io.Console;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -20,11 +21,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import securevault.client.comunicacion.ConexionProxy;
+import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.SolicitudAutenticacion;
+import securevault.common.protocolo.SolicitudSesion;
 import securevault.common.seguridad.CredencialLecturaUnica;
 import securevault.core.persistencia.ConexionesMysql;
+import securevault.core.seguridad.IdentidadSesion;
 import securevault.core.seguridad.ServicioTokenSesion;
 
 /** Orquestador de pruebas, no cliente operativo: verifica el JWT con la clave efimera del laboratorio. */
@@ -46,7 +51,9 @@ final class PruebaAccesoHumano {
         UUID segundaSolicitud = UUID.randomUUID();
         comprobarMfaConcurrente(consola, verificacion, primeraSolicitud, segundaSolicitud);
         System.out.println("OK MFA concurrente: un JWT valido y un rechazo; eventos confirmados");
-        System.out.println("OK (2 comprobaciones de integracion interactiva)");
+        System.out.println("OK RBAC: AUDIT denegado y CREATE_ORDER cerrado");
+        System.out.println("OK LOGOUT persistido y JWT revocado rechazado");
+        System.out.println("OK (6 comprobaciones de integracion interactiva)");
     }
 
     private String iniciarAcceso(Console consola, UUID solicitud) {
@@ -99,8 +106,8 @@ final class PruebaAccesoHumano {
             Future<CodigoRespuesta> primera = ejecutor.submit(crearSolicitudMfa(primeraTrama, salida));
             Future<CodigoRespuesta> segunda = ejecutor.submit(crearSolicitudMfa(segundaTrama, salida));
             salida.countDown();
-            CodigoRespuesta primerCodigo = primera.get(25, TimeUnit.SECONDS);
-            CodigoRespuesta segundoCodigo = segunda.get(25, TimeUnit.SECONDS);
+            CodigoRespuesta primerCodigo = primera.get(110, TimeUnit.SECONDS);
+            CodigoRespuesta segundoCodigo = segunda.get(110, TimeUnit.SECONDS);
             ganoPrimera = primerCodigo == CodigoRespuesta.OK;
             if (ganoPrimera) {
                 assertEquals(CodigoRespuesta.UNAUTHENTICATED, segundoCodigo);
@@ -119,7 +126,7 @@ final class PruebaAccesoHumano {
     private Callable<CodigoRespuesta> crearSolicitudMfa(byte[] cuerpo, CountDownLatch salida) {
         return new Callable<CodigoRespuesta>() {
             @Override
-            public CodigoRespuesta call() throws InterruptedException {
+            public CodigoRespuesta call() throws InterruptedException, SQLException {
                 salida.await();
                 CodigoRespuesta codigo;
                 try (RespuestaTransporte respuesta = enviar(cuerpo)) {
@@ -135,14 +142,68 @@ final class PruebaAccesoHumano {
         };
     }
 
-    private void comprobarToken(RespuestaTransporte respuesta) {
+    private void comprobarToken(RespuestaTransporte respuesta) throws SQLException {
         char[] token = respuesta.consumirTokenSesion().obtenerValor();
         try {
-            assertTrue("JWT firmado por Core debe ser verificable", tokensPrueba.validar(new String(token))
-                    .esAceptado());
+            ResultadoOperacion<IdentidadSesion> identidad = tokensPrueba.validar(new String(token));
+            assertTrue("JWT firmado por Core debe ser verificable", identidad.esAceptado());
             assertFalse(respuesta.consumirTokenSesion().esAceptado());
+            comprobarAutorizacion(token, identidad.obtenerValor());
         } finally {
             Arrays.fill(token, '\0');
+        }
+    }
+
+    private void comprobarAutorizacion(char[] token, IdentidadSesion identidad) throws SQLException {
+        UUID auditoria = comprobarCodigoProtegido(token, AccionProtocolo.AUDIT, CodigoRespuesta.FORBIDDEN);
+        comprobarEvento(auditoria, "ROL_NO_PERMITIDO");
+        UUID orden = comprobarCodigoProtegido(token, AccionProtocolo.CREATE_ORDER, CodigoRespuesta.UNAVAILABLE);
+        comprobarEvento(orden, "OPERACION_NO_HABILITADA");
+        UUID logout = comprobarCodigoProtegido(token, AccionProtocolo.LOGOUT, CodigoRespuesta.OK);
+        comprobarEvento(logout, "SESION_REVOCADA");
+        comprobarRevocacion(identidad);
+        UUID repeticion = comprobarCodigoProtegido(token, AccionProtocolo.CREATE_ORDER,
+                CodigoRespuesta.UNAUTHENTICATED);
+        comprobarEvento(repeticion, "SESION_REVOCADA");
+    }
+
+    private UUID comprobarCodigoProtegido(char[] token, AccionProtocolo accion, CodigoRespuesta esperado) {
+        UUID solicitud = UUID.randomUUID();
+        byte[] cuerpo;
+        if (accion == AccionProtocolo.LOGOUT) {
+            cuerpo = SolicitudSesion.crearLogout(solicitud, new CredencialLecturaUnica(token.clone())).obtenerValor();
+        } else {
+            cuerpo = crearTramaProtegida(token, accion, solicitud);
+        }
+        try (RespuestaTransporte respuesta = enviar(cuerpo)) {
+            assertEquals(esperado, respuesta.obtenerCodigo());
+            assertFalse(respuesta.consumirTokenSesion().esAceptado());
+        }
+        return solicitud;
+    }
+
+    private static byte[] crearTramaProtegida(char[] token, AccionProtocolo accion, UUID solicitud) {
+        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud + "\",\"action\":\"" + accion.name()
+                + "\",\"token\":\"").getBytes(StandardCharsets.US_ASCII);
+        byte[] sufijo = "\",\"payload\":{}}".getBytes(StandardCharsets.US_ASCII);
+        byte[] cuerpo = new byte[prefijo.length + token.length + sufijo.length];
+        System.arraycopy(prefijo, 0, cuerpo, 0, prefijo.length);
+        for (int indice = 0; indice < token.length; indice++) {
+            cuerpo[prefijo.length + indice] = (byte) token[indice];
+        }
+        System.arraycopy(sufijo, 0, cuerpo, prefijo.length + token.length, sufijo.length);
+        return cuerpo;
+    }
+
+    private static void comprobarRevocacion(IdentidadSesion identidad) throws SQLException {
+        try (Connection conexion = ConexionesMysql.cargar().abrir(); PreparedStatement consulta = conexion
+                .prepareStatement("SELECT vence_utc FROM tokens_revocados WHERE identificador_token=?")) {
+            consulta.setString(1, identidad.obtenerIdentificadorSesion().toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                assertTrue("Revocacion persistida", filas.next());
+                assertEquals(identidad.obtenerVenceUtc(), filas.getLong(1));
+                assertFalse(filas.next());
+            }
         }
     }
 

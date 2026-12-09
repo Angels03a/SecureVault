@@ -67,7 +67,7 @@ final class ReceptorSolicitudes {
     }
     private byte[] crearRespuesta(SolicitudTransporte solicitud, byte[] cuerpoJson) {
         byte[] respuesta;
-        if (acceso.esAceptado() && !solicitud.obtenerAccion().requiereToken()) {
+        if (acceso.esAceptado()) {
             respuesta = acceso.obtenerValor().responder(solicitud, cuerpoJson);
         } else {
             // Un MAC valido ni un token no verificado conceden permisos de usuario.

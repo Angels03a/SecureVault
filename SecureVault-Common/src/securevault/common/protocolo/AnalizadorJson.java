@@ -25,6 +25,9 @@ final class AnalizadorJson {
     private boolean tieneVersion;
     private boolean tienePayload;
     private boolean esLecturaAcceso;
+    private boolean esLecturaSesion;
+    private boolean tieneCamposPayload;
+    private char[] tokenSesion;
     private String nombreUsuario;
     private String identificadorVerificacion;
     private char[] contrasena;
@@ -54,6 +57,24 @@ final class AnalizadorJson {
             }
         } finally {
             limpiarCredenciales();
+        }
+        return solicitud;
+    }
+
+    ResultadoOperacion<SolicitudSesion> interpretarSesion() {
+        esLecturaSesion = true;
+        ResultadoOperacion<SolicitudSesion> solicitud = ResultadoOperacion.rechazado();
+        try {
+            ResultadoOperacion<SolicitudTransporte> transporte = interpretarSolicitud();
+            if (transporte.esAceptado() && accion.requiereToken()
+                    && (accion != AccionProtocolo.LOGOUT || !tieneCamposPayload)) {
+                solicitud = ResultadoOperacion.aceptado(new SolicitudSesion(transporte.obtenerValor(), tokenSesion));
+                tokenSesion = null;
+            }
+        } finally {
+            if (tokenSesion != null) {
+                Arrays.fill(tokenSesion, '\0');
+            }
         }
         return solicitud;
     }
@@ -126,6 +147,9 @@ final class AnalizadorJson {
         } else if (esLecturaAcceso && profundidad == 2) {
             leerCampoAcceso(nombre);
         } else {
+            if (profundidad == 2) {
+                tieneCamposPayload = true;
+            }
             leerValor(profundidad);
         }
     }
@@ -153,7 +177,7 @@ final class AnalizadorJson {
                 }
                 break;
             case "token":
-                leerCadena(0);
+                leerToken();
                 tieneToken = true;
                 esValido = esValido && longitudCadena > 0;
                 break;
@@ -164,6 +188,14 @@ final class AnalizadorJson {
             default:
                 esValido = false;
                 break;
+        }
+    }
+
+    private void leerToken() {
+        if (esLecturaSesion) {
+            tokenSesion = leerCadenaEnArreglo(LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION);
+        } else {
+            leerCadena(0);
         }
     }
 
