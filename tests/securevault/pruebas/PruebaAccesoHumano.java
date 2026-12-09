@@ -102,7 +102,7 @@ final class PruebaAccesoHumano {
         ExecutorService ejecutor = Executors.newFixedThreadPool(2);
         CountDownLatch salida = new CountDownLatch(1);
         boolean ganoPrimera;
-        try {
+        try (CierreEjecutorPruebas cierre = new CierreEjecutorPruebas(ejecutor, salida, 25)) {
             Future<CodigoRespuesta> primera = ejecutor.submit(crearSolicitudMfa(primeraTrama, salida));
             Future<CodigoRespuesta> segunda = ejecutor.submit(crearSolicitudMfa(segundaTrama, salida));
             salida.countDown();
@@ -115,10 +115,6 @@ final class PruebaAccesoHumano {
                 assertEquals(CodigoRespuesta.UNAUTHENTICATED, primerCodigo);
                 assertEquals(CodigoRespuesta.OK, segundoCodigo);
             }
-        } finally {
-            salida.countDown();
-            ejecutor.shutdownNow();
-            assertTrue("Hilos de prueba deben terminar", ejecutor.awaitTermination(25, TimeUnit.SECONDS));
         }
         return ganoPrimera;
     }

@@ -9,38 +9,41 @@ import securevault.common.protocolo.ResultadoOperacion;
 /** Descriptor inmutable calculado desde los bytes recibidos, no desde un hash declarado por el cliente. */
 public final class RespaldoCanonico {
     public static final int MAX_BYTES = 1024 * 1024;
-    private final String identificador;
+    private final String identificadorRespaldo;
     private final String mime;
-    private final String nombre;
-    private final int longitud;
-    private final byte[] hash;
+    private final String nombreArchivo;
+    private final int longitudContenido;
+    private final byte[] hashContenido;
 
-    private RespaldoCanonico(String identificador, String mime, String nombre, int longitud, byte[] hash) {
-        this.identificador = identificador;
+    private RespaldoCanonico(String identificadorRespaldo, String mime, String nombreArchivo,
+            int longitudContenido, byte[] hashContenido) {
+        this.identificadorRespaldo = identificadorRespaldo;
         this.mime = mime;
-        this.nombre = nombre;
-        this.longitud = longitud;
-        this.hash = hash;
+        this.nombreArchivo = nombreArchivo;
+        this.longitudContenido = longitudContenido;
+        this.hashContenido = hashContenido;
     }
 
     // El llamador conserva la propiedad exclusiva de contenido hasta terminar su uso.
-    // Los cuatro parametros corresponden a los datos independientes del descriptor, incluido el contenido.
-    public static ResultadoOperacion<RespaldoCanonico> crear(String identificador, String mime, String nombre,
+    // Excepcion de 4 parametros: identificador, MIME, nombre y contenido son campos independientes.
+    public static ResultadoOperacion<RespaldoCanonico> crear(String identificadorRespaldo, String mime,
+            String nombreArchivo,
             byte[] contenido) throws NoSuchAlgorithmException {
         ResultadoOperacion<RespaldoCanonico> respaldo = ResultadoOperacion.rechazado();
-        if (CodificacionCanonica.esUuidCanonico(identificador) && esNombreValido(nombre)
+        if (CodificacionCanonica.esUuidCanonico(identificadorRespaldo) && esNombreValido(nombreArchivo)
                 && contenido != null && contenido.length > 0 && contenido.length <= MAX_BYTES
                 && coincideTipo(mime, contenido)) {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(contenido);
+            byte[] hashContenido = MessageDigest.getInstance("SHA-256").digest(contenido);
             respaldo = ResultadoOperacion.aceptado(
-                    new RespaldoCanonico(identificador, mime, nombre, contenido.length, hash));
+                    new RespaldoCanonico(identificadorRespaldo, mime, nombreArchivo, contenido.length, hashContenido));
         }
         return respaldo;
     }
 
-    private static boolean esNombreValido(String nombre) {
-        return CodificacionCanonica.esTextoValido(nombre, 128) && !nombre.contains("/")
-                && !nombre.contains("\\") && !nombre.contains(":") && !".".equals(nombre) && !"..".equals(nombre);
+    private static boolean esNombreValido(String nombreArchivo) {
+        return CodificacionCanonica.esTextoValido(nombreArchivo, 128) && !nombreArchivo.contains("/")
+                && !nombreArchivo.contains("\\") && !nombreArchivo.contains(":")
+                && !".".equals(nombreArchivo) && !"..".equals(nombreArchivo);
     }
 
     // Comprobacion inicial de tipo, no sustituye validacion estructural ni garantiza que un archivo sea inocuo.
@@ -67,15 +70,15 @@ public final class RespaldoCanonico {
     }
 
     String obtenerIdentificador() {
-        return identificador;
+        return identificadorRespaldo;
     }
 
     void escribir(DataOutputStream salida, int posicion) throws IOException {
         salida.writeInt(posicion);
-        CodificacionCanonica.escribirTexto(salida, identificador);
+        CodificacionCanonica.escribirTexto(salida, identificadorRespaldo);
         CodificacionCanonica.escribirTexto(salida, mime);
-        CodificacionCanonica.escribirTexto(salida, nombre);
-        salida.writeInt(longitud);
-        salida.write(hash);
+        CodificacionCanonica.escribirTexto(salida, nombreArchivo);
+        salida.writeInt(longitudContenido);
+        salida.write(hashContenido);
     }
 }

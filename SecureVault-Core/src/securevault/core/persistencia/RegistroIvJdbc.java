@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.SQLNonTransientException;
+import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.core.seguridad.RegistroIv;
 
 public final class RegistroIvJdbc implements RegistroIv {
@@ -19,37 +20,61 @@ public final class RegistroIvJdbc implements RegistroIv {
     }
 
     @Override
-    public boolean reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
-        boolean reservado = false;
-        if (identificadorClaveAes != null && identificadorClaveAes.matches("[!-~]{1,64}") && huellaClaveAes != null
-                && huellaClaveAes.length == 32
-                && iv != null && iv.length == 12) {
+    public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
+        Estado estado = Estado.RECHAZADO;
+        if (esReservaValida(identificadorClaveAes, huellaClaveAes, iv)) {
             try (Connection conexion = conexiones.abrir()) {
                 conexion.setAutoCommit(false);
-                try {
-                    reservado = reservarEnTransaccion(conexion,
-                            identificadorClaveAes.getBytes(StandardCharsets.US_ASCII), huellaClaveAes, iv);
-                    if (reservado) {
-                        conexion.commit();
-                    } else {
-                        conexion.rollback();
-                    }
-                } catch (SQLException excepcion) {
-                    conexiones.revertir(conexion, excepcion);
-                    if (!(excepcion instanceof SQLIntegrityConstraintViolationException)
-                            || excepcion.getErrorCode() != 1062 || excepcion.getSuppressed().length > 0) {
-                        conexiones.notificarFallo(excepcion);
-                    }
-                    reservado = false;
-                }
+                estado = confirmarReserva(conexion, identificadorClaveAes, huellaClaveAes, iv);
             } catch (SQLException excepcion) {
                 conexiones.notificarFallo(excepcion);
-                reservado = false;
+                estado = Estado.FALLO_TECNICO;
+            }
+        }
+        return estado;
+    }
+
+    private static boolean esReservaValida(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
+        return identificadorClaveAes != null && identificadorClaveAes.matches("[!-~]{1,64}")
+                && huellaClaveAes != null && huellaClaveAes.length == 32 && iv != null && iv.length == 12;
+    }
+
+    // Excepcion de 4 parametros: conexion transaccional y los tres campos de la reserva de IV.
+    private Estado confirmarReserva(Connection conexion, String identificadorClaveAes, byte[] huellaClaveAes,
+            byte[] iv) throws SQLException {
+        Estado estado = Estado.RECHAZADO;
+        try {
+            boolean reservado = intentarReserva(conexion, identificadorClaveAes, huellaClaveAes, iv);
+            if (reservado) {
+                conexion.commit();
+                estado = Estado.ACEPTADO;
+            } else {
+                conexion.rollback();
+            }
+        } catch (SQLException excepcion) {
+            conexiones.revertir(conexion, excepcion);
+            throw excepcion;
+        }
+        return estado;
+    }
+
+    // Excepcion de 4 parametros: no se guarda el contexto de la transaccion en estado compartido.
+    private boolean intentarReserva(Connection conexion, String identificadorClaveAes, byte[] huellaClaveAes,
+            byte[] iv) throws SQLException {
+        boolean reservado = false;
+        try {
+            reservado = reservarEnTransaccion(conexion,
+                    identificadorClaveAes.getBytes(StandardCharsets.US_ASCII), huellaClaveAes, iv);
+        } catch (SQLIntegrityConstraintViolationException excepcion) {
+            // Una restriccion unica impide reutilizar el IV o asociar la misma clave a otro identificador.
+            if (excepcion.getErrorCode() != 1062 || excepcion.getSuppressed().length > 0) {
+                throw excepcion;
             }
         }
         return reservado;
     }
 
+    // Excepcion de 4 parametros: mantiene la misma conexion y los bytes exactos de la reserva.
     private boolean reservarEnTransaccion(Connection conexion, byte[] identificadorClaveAes, byte[] huellaClaveAes,
             byte[] iv)
             throws SQLException {
@@ -64,7 +89,10 @@ public final class RegistroIvJdbc implements RegistroIv {
                 insercionIv.setBytes(1, identificadorClaveAes);
                 insercionIv.setBytes(2, iv);
                 actualizacionUsos.setBytes(1, identificadorClaveAes);
-                reservado = insercionIv.executeUpdate() == 1 && actualizacionUsos.executeUpdate() == 1;
+                if (insercionIv.executeUpdate() != 1 || actualizacionUsos.executeUpdate() != 1) {
+                    throw new SQLNonTransientException("Reserva IV no actualizo exactamente una fila por sentencia");
+                }
+                reservado = true;
             }
         }
         return reservado;
@@ -104,7 +132,10 @@ public final class RegistroIvJdbc implements RegistroIv {
                 "INSERT INTO claves_reposo(kid,huella) VALUES (?,?)")) {
             consulta.setBytes(1, identificadorClaveAes);
             consulta.setBytes(2, huellaClaveAes);
-            insertada = consulta.executeUpdate() == 1;
+            if (consulta.executeUpdate() != 1) {
+                throw new SQLNonTransientException("Registro de clave AES no actualizo exactamente una fila");
+            }
+            insertada = true;
         }
         return insertada;
     }

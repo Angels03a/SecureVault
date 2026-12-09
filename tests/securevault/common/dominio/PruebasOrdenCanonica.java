@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.Test;
+import securevault.common.protocolo.ResultadoOperacion;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -20,15 +21,27 @@ public final class PruebasOrdenCanonica {
     private static final byte[] PDF = "%PDF-1.4\n".getBytes(StandardCharsets.US_ASCII);
 
     @Test
-    public void crear_montosExtremos_aceptados() {
-        assertEquals("0.01", Monto.crear("0.01").obtenerValor().obtenerTextoCanonico());
-        assertEquals("999999999.99", Monto.crear("999999999.99").obtenerValor().obtenerTextoCanonico());
+    public void crear_montoMinimo_aceptado() {
+        assertEquals("0.01", obtenerAceptado(Monto.crear("0.01")).obtenerTextoCanonico());
     }
 
     @Test
-    public void crear_montosFueraDeRango_rechazados() {
+    public void crear_montoMaximo_aceptado() {
+        assertEquals("999999999.99", obtenerAceptado(Monto.crear("999999999.99")).obtenerTextoCanonico());
+    }
+
+    @Test
+    public void crear_montoCero_rechazado() {
         assertFalse(Monto.crear("0.00").esAceptado());
+    }
+
+    @Test
+    public void crear_montoSobreMaximo_rechazado() {
         assertFalse(Monto.crear("1000000000.00").esAceptado());
+    }
+
+    @Test
+    public void crear_montoNegativo_rechazado() {
         assertFalse(Monto.crear("-1.00").esAceptado());
     }
 
@@ -67,25 +80,37 @@ public final class PruebasOrdenCanonica {
 
     @Test
     public void crear_ordenSinRespaldo_rechazada() {
-        assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", Monto.crear("12.34").obtenerValor(),
+        assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", obtenerAceptado(Monto.crear("12.34")),
                 "MXN", "José", "Prueba", Collections.<RespaldoCanonico>emptyList()).esAceptado());
     }
 
     @Test
     public void crear_respaldosDuplicados_rechazados() throws NoSuchAlgorithmException {
         RespaldoCanonico respaldo = crearRespaldo(PDF);
-        assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", Monto.crear("12.34").obtenerValor(),
+        assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", obtenerAceptado(Monto.crear("12.34")),
                 "MXN", "José", "Prueba", Arrays.asList(respaldo, respaldo)).esAceptado());
     }
 
     @Test
-    public void crear_ordenConTextoNoCanonico_rechazada() throws NoSuchAlgorithmException {
+    public void crear_ordenConTextoNoNormalizado_rechazada() throws NoSuchAlgorithmException {
         List<RespaldoCanonico> respaldos = Collections.singletonList(crearRespaldo(PDF));
-        Monto monto = Monto.crear("12.34").obtenerValor();
+        Monto monto = obtenerAceptado(Monto.crear("12.34"));
         assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", monto, "MXN", "Jose\u0301", "Prueba",
                 respaldos).esAceptado());
+    }
+
+    @Test
+    public void crear_ordenConControl_rechazada() throws NoSuchAlgorithmException {
+        List<RespaldoCanonico> respaldos = Collections.singletonList(crearRespaldo(PDF));
+        Monto monto = obtenerAceptado(Monto.crear("12.34"));
         assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", monto, "MXN", "José", "\u0001",
                 respaldos).esAceptado());
+    }
+
+    @Test
+    public void crear_ordenConUnicodeInvalido_rechazada() throws NoSuchAlgorithmException {
+        List<RespaldoCanonico> respaldos = Collections.singletonList(crearRespaldo(PDF));
+        Monto monto = obtenerAceptado(Monto.crear("12.34"));
         assertFalse(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", monto, "MXN", "\ud800", "Prueba",
                 respaldos).esAceptado());
     }
@@ -118,12 +143,17 @@ public final class PruebasOrdenCanonica {
     }
 
     private static RespaldoCanonico crearRespaldo(byte[] contenido) throws NoSuchAlgorithmException {
-        return RespaldoCanonico.crear(ANEXO, "application/pdf", "archivo.pdf", contenido).obtenerValor();
+        return obtenerAceptado(RespaldoCanonico.crear(ANEXO, "application/pdf", "archivo.pdf", contenido));
     }
 
     private static OrdenCanonica crearOrden(List<RespaldoCanonico> respaldos) {
-        return OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", Monto.crear("12.34").obtenerValor(),
-                "MXN", "José", "Prueba", respaldos).obtenerValor();
+        return obtenerAceptado(OrdenCanonica.crear(ORDEN, OPERADOR, "operador-1", obtenerAceptado(Monto.crear("12.34")),
+                "MXN", "José", "Prueba", respaldos));
+    }
+
+    static <T> T obtenerAceptado(ResultadoOperacion<T> operacion) {
+        assertTrue("La operacion debe ser aceptada", operacion.esAceptado());
+        return operacion.obtenerValor();
     }
 
     static String hexadecimal(byte[] bytes) {

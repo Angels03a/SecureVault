@@ -45,6 +45,7 @@ public final class VerificadorTotp {
         return intervalo;
     }
 
+    // Excepcion de 4 parametros: semilla, codigo y ambos intervalos; no se conserva el secreto en otro objeto.
     // Se conserva un unico instante por verificacion, incluso si cambia el reloj durante el calculo.
     private ResultadoOperacion<Long> buscarIntervalo(byte[] semilla, char[] codigo, long actual,
             long ultimoIntervalo)

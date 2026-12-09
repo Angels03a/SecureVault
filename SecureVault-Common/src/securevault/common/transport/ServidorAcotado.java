@@ -33,7 +33,7 @@ public final class ServidorAcotado {
                 throws IOException, GeneralSecurityException;
     }
 
-    private final TlsTransport transporte;
+    private final TransporteTls transporte;
     private final Predicate<InetAddress> criterioAdmision;
     private final Procesador procesador;
     private final LongAdder rechazos = new LongAdder();
@@ -50,7 +50,7 @@ public final class ServidorAcotado {
             0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(MAX_CONEXIONES_EN_COLA));
     private final ScheduledThreadPoolExecutor temporizador = new ScheduledThreadPoolExecutor(2);
 
-    public ServidorAcotado(TlsTransport transporte, Predicate<InetAddress> criterioAdmision, Procesador procesador) {
+    public ServidorAcotado(TransporteTls transporte, Predicate<InetAddress> criterioAdmision, Procesador procesador) {
         this.transporte = transporte;
         this.criterioAdmision = criterioAdmision;
         this.procesador = procesador;
@@ -65,7 +65,7 @@ public final class ServidorAcotado {
             }
         }, INTERVALO_REGISTRO_SEGUNDOS,
                 INTERVALO_REGISTRO_SEGUNDOS, TimeUnit.SECONDS);
-        try (SSLServerSocket servidor = transporte.listen(direccion)) {
+        try (SSLServerSocket servidor = transporte.escuchar(direccion)) {
             REGISTRO.info("Servidor TLS en escucha");
             while (!servidor.isClosed() && !Thread.currentThread().isInterrupted()) {
                 SSLSocket conexion = (SSLSocket) servidor.accept();
@@ -125,14 +125,7 @@ public final class ServidorAcotado {
         @Override
         public void run() {
             try (PlazoConexion plazoActivo = plazo) {
-                if (plazoActivo.estaVigente()) {
-                    transporte.autenticarAceptado(conexion, temporizador);
-                    if (plazoActivo.estaVigente()) {
-                        if (!procesador.procesar(conexion, plazoActivo, temporizador)) {
-                            rechazos.increment();
-                        }
-                    }
-                }
+                procesarConexion(plazoActivo);
             } catch (SocketTimeoutException excepcion) {
                 tiemposAgotados.increment();
                 DiagnosticoFallo.registrar(REGISTRO, Level.FINE, "Tiempo de espera de conexion agotado", excepcion);
@@ -155,6 +148,15 @@ public final class ServidorAcotado {
                 if (diagnosticoInesperadoEmitido.compareAndSet(false, true)) {
                     DiagnosticoFallo.registrar(REGISTRO, Level.SEVERE, "Fallo inesperado al procesar conexion",
                             excepcion);
+                }
+            }
+        }
+
+        private void procesarConexion(PlazoConexion plazoActivo) throws IOException, GeneralSecurityException {
+            if (plazoActivo.estaVigente()) {
+                transporte.autenticarAceptado(conexion, temporizador);
+                if (plazoActivo.estaVigente() && !procesador.procesar(conexion, plazoActivo, temporizador)) {
+                    rechazos.increment();
                 }
             }
         }

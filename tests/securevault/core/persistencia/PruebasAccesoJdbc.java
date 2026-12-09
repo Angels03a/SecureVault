@@ -192,8 +192,9 @@ public final class PruebasAccesoJdbc {
                 AccesoUsuarioJdbc acceso = bloquearOperador(conexion);
                 RegistroIv sinCifrado = new RegistroIv() {
                     @Override
-                    public boolean reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
-                        return false;
+                    public ResultadoOperacion.Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes,
+                            byte[] iv) {
+                        return ResultadoOperacion.Estado.RECHAZADO;
                     }
                 };
                 CifradoReposo cifrado = new CifradoReposo("clave-ficticia-distinta", clave, sinCifrado);

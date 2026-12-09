@@ -50,6 +50,7 @@ public final class RegistroNoncesJdbc implements RegistroNonces {
         return aceptado;
     }
 
+    // Excepcion de 4 parametros: la conexion bloqueada y la identidad, nonce e instante autenticados.
     private boolean registrarEnTransaccion(Connection conexion, byte[] identificadorClaveM2m, byte[] nonce,
             long instanteSolicitud)
             throws SQLException {
@@ -97,6 +98,7 @@ public final class RegistroNoncesJdbc implements RegistroNonces {
         return capacidad;
     }
 
+    // Excepcion de 4 parametros: se usa la misma transaccion y los tres datos del registro persistente.
     private boolean insertarNonce(Connection conexion, byte[] identificadorClaveM2m, byte[] nonce,
             long instanteSolicitud)
             throws SQLException {

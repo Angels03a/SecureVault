@@ -13,46 +13,55 @@ public final class DecisionCanonica {
         AUTORIZADA, RECHAZADA
     }
 
-    private final String orden;
+    private final String identificadorOrden;
     private final byte[] hashOrden;
     private final byte[] hashFirmaOriginal;
-    private final String supervisor;
-    private final String llaveSupervisor;
+    private final String identificadorSupervisor;
+    private final String identificadorClaveSupervisor;
     private final Decision decision;
-    private final String sesion;
-    private final String desafio;
+    private final String identificadorSesion;
+    private final String identificadorDesafio;
     private final long version;
 
-    private DecisionCanonica(String orden, byte[] hashOrden, byte[] hashFirmaOriginal, String supervisor,
-            String llaveSupervisor, Decision decision, String sesion, String desafio, long version) {
-        this.orden = orden;
+    private DecisionCanonica(String identificadorOrden, byte[] hashOrden, byte[] hashFirmaOriginal,
+            String identificadorSupervisor,
+            String identificadorClaveSupervisor, Decision decision,
+            String identificadorSesion, String identificadorDesafio, long version) {
+        this.identificadorOrden = identificadorOrden;
         this.hashOrden = hashOrden.clone();
         this.hashFirmaOriginal = hashFirmaOriginal;
-        this.supervisor = supervisor;
-        this.llaveSupervisor = llaveSupervisor;
+        this.identificadorSupervisor = identificadorSupervisor;
+        this.identificadorClaveSupervisor = identificadorClaveSupervisor;
         this.decision = decision;
-        this.sesion = sesion;
-        this.desafio = desafio;
+        this.identificadorSesion = identificadorSesion;
+        this.identificadorDesafio = identificadorDesafio;
         this.version = version;
     }
 
-    // Los campos independientes pertenecen al contrato firmado, no a un DTO de transporte mutable.
-    public static ResultadoOperacion<DecisionCanonica> crear(String orden, byte[] hashOrden, byte[] firmaOriginal,
-            String supervisor, String llaveSupervisor, Decision decision, String sesion, String desafio,
-            long version) throws NoSuchAlgorithmException {
-        ResultadoOperacion<DecisionCanonica> resultado = ResultadoOperacion.rechazado();
-        if (esContextoValido(orden, supervisor, llaveSupervisor) && esEvidenciaValida(hashOrden, firmaOriginal)
-                && decision != null && esRetoValido(sesion, desafio, version)) {
-            byte[] hashFirma = MessageDigest.getInstance("SHA-256").digest(firmaOriginal);
-            resultado = ResultadoOperacion.aceptado(new DecisionCanonica(orden, hashOrden, hashFirma,
-                    supervisor, llaveSupervisor, decision, sesion, desafio, version));
+    // Excepcion de 9 parametros: campos independientes de DECISION-v1; no se duplica el modelo firmado.
+    public static ResultadoOperacion<DecisionCanonica> crear(
+            String identificadorOrden, byte[] hashOrden, byte[] firmaOriginal,
+            String identificadorSupervisor, String identificadorClaveSupervisor, Decision decision,
+            String identificadorSesion,
+            String identificadorDesafio, long version) throws NoSuchAlgorithmException {
+        ResultadoOperacion<DecisionCanonica> decisionCanonica = ResultadoOperacion.rechazado();
+        if (esContextoValido(identificadorOrden, identificadorSupervisor, identificadorClaveSupervisor)
+                && esEvidenciaValida(hashOrden, firmaOriginal)
+                && decision != null && esRetoValido(identificadorSesion, identificadorDesafio, version)) {
+            byte[] hashFirmaOriginal = MessageDigest.getInstance("SHA-256").digest(firmaOriginal);
+            decisionCanonica = ResultadoOperacion.aceptado(new DecisionCanonica(identificadorOrden,
+                    hashOrden, hashFirmaOriginal,
+                    identificadorSupervisor, identificadorClaveSupervisor, decision, identificadorSesion,
+                    identificadorDesafio, version));
         }
-        return resultado;
+        return decisionCanonica;
     }
 
-    private static boolean esContextoValido(String orden, String supervisor, String llave) {
-        return CodificacionCanonica.esUuidCanonico(orden) && CodificacionCanonica.esUuidCanonico(supervisor)
-                && CodificacionCanonica.esIdentificadorClave(llave);
+    private static boolean esContextoValido(String identificadorOrden, String identificadorSupervisor,
+            String identificadorClave) {
+        return CodificacionCanonica.esUuidCanonico(identificadorOrden)
+                && CodificacionCanonica.esUuidCanonico(identificadorSupervisor)
+                && CodificacionCanonica.esIdentificadorClave(identificadorClave);
     }
 
     private static boolean esEvidenciaValida(byte[] hashOrden, byte[] firmaOriginal) {
@@ -60,25 +69,26 @@ public final class DecisionCanonica {
                 && firmaOriginal.length >= 256 && firmaOriginal.length <= 1024;
     }
 
-    private static boolean esRetoValido(String sesion, String desafio, long version) {
-        return CodificacionCanonica.esUuidCanonico(sesion) && desafio != null && desafio.matches("[0-9a-f]{32}")
+    private static boolean esRetoValido(String identificadorSesion, String identificadorDesafio, long version) {
+        return CodificacionCanonica.esUuidCanonico(identificadorSesion) && identificadorDesafio != null
+                && identificadorDesafio.matches("[0-9a-f]{32}")
                 && version >= 1 && version <= 0xffffffffL;
     }
 
     public byte[] obtenerBytesCanonicos() throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (DataOutputStream salida = new DataOutputStream(bytes)) {
+        ByteArrayOutputStream bytesCanonicos = new ByteArrayOutputStream();
+        try (DataOutputStream salida = new DataOutputStream(bytesCanonicos)) {
             CodificacionCanonica.escribirTexto(salida, "SV-DECISION-v1");
-            CodificacionCanonica.escribirTexto(salida, orden);
+            CodificacionCanonica.escribirTexto(salida, identificadorOrden);
             salida.write(hashOrden);
             salida.write(hashFirmaOriginal);
-            CodificacionCanonica.escribirTexto(salida, supervisor);
-            CodificacionCanonica.escribirTexto(salida, llaveSupervisor);
+            CodificacionCanonica.escribirTexto(salida, identificadorSupervisor);
+            CodificacionCanonica.escribirTexto(salida, identificadorClaveSupervisor);
             CodificacionCanonica.escribirTexto(salida, decision.name());
-            CodificacionCanonica.escribirTexto(salida, sesion);
-            CodificacionCanonica.escribirTexto(salida, desafio);
+            CodificacionCanonica.escribirTexto(salida, identificadorSesion);
+            CodificacionCanonica.escribirTexto(salida, identificadorDesafio);
             salida.writeInt((int) version);
         }
-        return bytes.toByteArray();
+        return bytesCanonicos.toByteArray();
     }
 }

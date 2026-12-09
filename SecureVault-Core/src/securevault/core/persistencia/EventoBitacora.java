@@ -22,7 +22,7 @@ final class EventoBitacora {
 
     EventoBitacora(long instanteUtc, String identificadorSolicitud, String identificadorActor, String rol,
             String accion, String identificadorOrden, String resultado, String motivo, byte[] digestEvidencia) {
-        if (!esContenidoValido(instanteUtc, accion, resultado, motivo)
+        if (instanteUtc < 0 || !esContenidoValido(accion, resultado, motivo)
                 || !esUuidOpcional(identificadorSolicitud) || !esUuidOpcional(identificadorActor)
                 || !esUuidOpcional(identificadorOrden) || !esRolValido(rol)
                 || (digestEvidencia != null && digestEvidencia.length != BYTES_HASH)) {
@@ -39,8 +39,8 @@ final class EventoBitacora {
         this.digestEvidencia = copiarDigest(digestEvidencia);
     }
 
-    private static boolean esContenidoValido(long instante, String accion, String resultado, String motivo) {
-        return instante >= 0 && esEtiqueta(accion, 32) && esEtiqueta(resultado, 32) && esEtiqueta(motivo, 64);
+    private static boolean esContenidoValido(String accion, String resultado, String motivo) {
+        return esEtiqueta(accion, 32) && esEtiqueta(resultado, 32) && esEtiqueta(motivo, 64);
     }
 
     private static boolean esEtiqueta(String etiqueta, int maximo) {

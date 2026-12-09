@@ -34,6 +34,7 @@ import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudSesion;
 import securevault.core.seguridad.IdentidadSesion;
 import securevault.core.seguridad.ServicioTokenSesion;
+import securevault.pruebas.CierreEjecutorPruebas;
 
 /** Usa tokens sinteticos y conserva los eventos confirmados; nunca requiere secretos del usuario de aplicacion. */
 public final class PruebasAutorizacionJdbc {
@@ -167,7 +168,7 @@ public final class PruebasAutorizacionJdbc {
             throws SQLException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService ejecutor = Executors.newFixedThreadPool(2);
         CountDownLatch salida = new CountDownLatch(1);
-        try {
+        try (CierreEjecutorPruebas cierre = new CierreEjecutorPruebas(ejecutor, salida, 30)) {
             Future<CodigoRespuesta> primera = ejecutor.submit(crearTarea(token, primeraSolicitud, salida));
             Future<CodigoRespuesta> segunda = ejecutor.submit(crearTarea(token, segundaSolicitud, salida));
             salida.countDown();
@@ -181,10 +182,6 @@ public final class PruebasAutorizacionJdbc {
             }
             comprobarEvento(primeraSolicitud, primerCodigo, "SESION_REVOCADA");
             comprobarEvento(segundaSolicitud, segundoCodigo, "SESION_REVOCADA");
-        } finally {
-            salida.countDown();
-            ejecutor.shutdownNow();
-            assertTrue(ejecutor.awaitTermination(30, TimeUnit.SECONDS));
         }
     }
 

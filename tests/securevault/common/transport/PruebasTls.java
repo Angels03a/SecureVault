@@ -29,78 +29,82 @@ import securevault.common.protocolo.ResultadoLecturaTrama;
 public final class PruebasTls {
 
     private static final byte[] MENSAJE = "securevault-test".getBytes(StandardCharsets.UTF_8);
-    private static final CodificadorTramas CODIFICADOR = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
-    private Path directory;
-    private String password;
-    private TlsTransport server;
-    private TlsTransport mutualServer;
+    private static final CodificadorTramas CODIFICADOR =
+            new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
+    private Path directorio;
+    private String contrasena;
+    private TransporteTls servidor;
+    private TransporteTls servidorMutuo;
 
     @Before
     public void preparar() throws IOException, GeneralSecurityException {
         String ruta = System.getProperty("sv.test.tls.dir");
-        password = System.getenv("SV_TLS_TEST_PASSWORD");
-        assertTrue("Material TLS de pruebas requerido", ruta != null && password != null);
-        directory = Paths.get(ruta);
-        server = TlsTransport.server(load("proxy-server"));
-        mutualServer = TlsTransport.mutualServer(load("core-server"), certificate("proxy-client"));
+        contrasena = System.getenv("SV_TLS_TEST_PASSWORD");
+        assertTrue("Material TLS de pruebas requerido", ruta != null && contrasena != null);
+        directorio = Paths.get(ruta);
+        servidor = TransporteTls.crearServidor(cargarIdentidad("proxy-server"));
+        servidorMutuo = TransporteTls.crearServidorMutuo(cargarIdentidad("core-server"),
+                rutaCertificado("proxy-client"));
     }
 
     @Test
     public void intercambiar_servidorConfiable_acepta()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(server, TlsTransport.client(certificate("proxy-server")), true);
+        intercambiar(servidor, TransporteTls.crearCliente(rutaCertificado("proxy-server")), true);
     }
 
     @Test
     public void intercambiar_identidadMutua_acepta()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(mutualServer, TlsTransport.mutualClient(certificate("core-server"), load("proxy-client")), true);
+        intercambiar(servidorMutuo, TransporteTls.crearClienteMutuo(rutaCertificado("core-server"),
+                cargarIdentidad("proxy-client")), true);
     }
 
     @Test
     public void intercambiar_servidorNoConfiable_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(server, TlsTransport.client(certificate("core-server")), false);
+        intercambiar(servidor, TransporteTls.crearCliente(rutaCertificado("core-server")), false);
     }
 
     @Test
     public void intercambiar_sinCertificadoCliente_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(mutualServer, TlsTransport.client(certificate("core-server")), false);
+        intercambiar(servidorMutuo, TransporteTls.crearCliente(rutaCertificado("core-server")), false);
     }
 
     @Test
     public void intercambiar_certificadoAjeno_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(mutualServer, TlsTransport.mutualClient(certificate("core-server"), load("outsider")), false);
+        intercambiar(servidorMutuo, TransporteTls.crearClienteMutuo(rutaCertificado("core-server"),
+                cargarIdentidad("outsider")), false);
     }
 
     @Test
     public void intercambiar_confianzaEquivocada_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        exchange(server, TlsTransport.client(certificate("wrong-san")), false);
+        intercambiar(servidor, TransporteTls.crearCliente(rutaCertificado("wrong-san")), false);
     }
 
-    private TlsIdentity load(String name) throws IOException, GeneralSecurityException {
-        return TlsIdentity.load(directory.resolve(name).resolve(name + ".p12"), password.toCharArray());
+    private IdentidadTls cargarIdentidad(String nombre) throws IOException, GeneralSecurityException {
+        return IdentidadTls.cargar(directorio.resolve(nombre).resolve(nombre + ".p12"), contrasena.toCharArray());
     }
 
-    private Path certificate(String name) {
-        return directory.resolve(name).resolve(name + ".cer");
+    private Path rutaCertificado(String nombre) {
+        return directorio.resolve(nombre).resolve(nombre + ".cer");
     }
 
     @Test
     public void conectar_servidorSanIncorrecto_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
-        TlsTransport servidorIncorrecto = TlsTransport.server(load("wrong-san"));
-        exchange(servidorIncorrecto, TlsTransport.client(certificate("wrong-san")), false);
+        TransporteTls servidorIncorrecto = TransporteTls.crearServidor(cargarIdentidad("wrong-san"));
+        intercambiar(servidorIncorrecto, TransporteTls.crearCliente(rutaCertificado("wrong-san")), false);
     }
 
     @Test
     public void cargar_certificadoClienteComoServidor_rechaza() throws IOException {
         boolean esRechazado = false;
         try {
-            TlsTransport.client(certificate("proxy-client"));
+            TransporteTls.crearCliente(rutaCertificado("proxy-client"));
         } catch (GeneralSecurityException excepcion) {
             esRechazado = true;
         }
@@ -113,12 +117,13 @@ public final class PruebasTls {
         char[] contrasenaIncorrecta = "invalid-test-password".toCharArray();
         boolean esRechazado = false;
         try {
-            TlsIdentity.load(directory.resolve("core-server").resolve("core-server.p12"), contrasenaIncorrecta);
+            IdentidadTls.cargar(directorio.resolve("core-server").resolve("core-server.p12"), contrasenaIncorrecta);
         } catch (IOException | GeneralSecurityException excepcion) {
             esRechazado = true;
         }
         assertTrue("Contraseña incorrecta aceptada", esRechazado);
-        assertTrue("Contraseña no limpiada", Arrays.equals(contrasenaIncorrecta, new char[contrasenaIncorrecta.length]));
+        assertTrue("Contraseña no limpiada",
+                Arrays.equals(contrasenaIncorrecta, new char[contrasenaIncorrecta.length]));
 
     }
 
@@ -126,12 +131,12 @@ public final class PruebasTls {
     public void conectar_traficoPlano_rechaza()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService ejecutor = Executors.newSingleThreadExecutor();
-        try (SSLServerSocket escucha = server.listen(new InetSocketAddress("127.0.0.1", 0))) {
+        try (SSLServerSocket escucha = servidor.escuchar(new InetSocketAddress("127.0.0.1", 0))) {
             escucha.setSoTimeout(5000);
             Future<Boolean> resultadoServidor = ejecutor.submit(new Callable<Boolean>() {
                 @Override
                 public Boolean call() {
-                    return echo(server, escucha);
+                    return responderEco(servidor, escucha);
                 }
             });
             try (Socket socket = new Socket("127.0.0.1", escucha.getLocalPort())) {
@@ -150,12 +155,12 @@ public final class PruebasTls {
     public void conectar_handshakeInactivo_agotaTiempo()
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService ejecutor = Executors.newSingleThreadExecutor();
-        try (SSLServerSocket escucha = server.listen(new InetSocketAddress("127.0.0.1", 0))) {
+        try (SSLServerSocket escucha = servidor.escuchar(new InetSocketAddress("127.0.0.1", 0))) {
             escucha.setSoTimeout(5000);
             Future<Boolean> resultadoServidor = ejecutor.submit(new Callable<Boolean>() {
                 @Override
                 public Boolean call() throws IOException, GeneralSecurityException {
-                    return hasHandshakeTimedOut(escucha);
+                    return seAgotoTiempoHandshake(escucha);
                 }
             });
             try (Socket socket = new Socket("127.0.0.1", escucha.getLocalPort())) {
@@ -167,29 +172,29 @@ public final class PruebasTls {
         }
     }
 
-    private boolean hasHandshakeTimedOut(SSLServerSocket escucha) throws IOException, GeneralSecurityException {
+    private boolean seAgotoTiempoHandshake(SSLServerSocket escucha) throws IOException, GeneralSecurityException {
         boolean seAgoto = false;
-        try (SSLSocket socket = server.accept(escucha)) {
-            requireSuite(socket);
+        try (SSLSocket socket = servidor.aceptar(escucha)) {
+            comprobarSuite(socket);
         } catch (SocketTimeoutException excepcion) {
             seAgoto = true;
         }
         return seAgoto;
     }
 
-    private void exchange(TlsTransport endpoint, TlsTransport client, boolean esperaExito)
+    private void intercambiar(TransporteTls servidor, TransporteTls cliente, boolean esperaExito)
             throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
         ExecutorService ejecutor = Executors.newSingleThreadExecutor();
         InetAddress direccionLocal = InetAddress.getByName("127.0.0.1");
-        try (SSLServerSocket escucha = endpoint.listen(new InetSocketAddress(direccionLocal, 0))) {
+        try (SSLServerSocket escucha = servidor.escuchar(new InetSocketAddress(direccionLocal, 0))) {
             escucha.setSoTimeout(5000);
             Future<Boolean> resultadoServidor = ejecutor.submit(new Callable<Boolean>() {
                 @Override
                 public Boolean call() {
-                    return echo(endpoint, escucha);
+                    return responderEco(servidor, escucha);
                 }
             });
-            boolean clienteAceptado = send(client, new InetSocketAddress(direccionLocal, escucha.getLocalPort()));
+            boolean clienteAceptado = enviar(cliente, new InetSocketAddress(direccionLocal, escucha.getLocalPort()));
             boolean servidorAceptado = resultadoServidor.get(12, TimeUnit.SECONDS);
             assertTrue("Resultado inesperado de conexión TLS",
                     clienteAceptado == esperaExito && servidorAceptado == esperaExito);
@@ -199,10 +204,10 @@ public final class PruebasTls {
         }
     }
 
-    private boolean echo(TlsTransport endpoint, SSLServerSocket escucha) {
+    private boolean responderEco(TransporteTls servidor, SSLServerSocket escucha) {
         boolean esAceptado = false;
-        try (SSLSocket socket = endpoint.accept(escucha)) {
-            requireSuite(socket);
+        try (SSLSocket socket = servidor.aceptar(escucha)) {
+            comprobarSuite(socket);
             try (ResultadoLecturaTrama trama = CODIFICADOR.leerTrama(socket.getInputStream())) {
                 if (trama.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
                     byte[] contenido = trama.extraerContenido().obtenerValor();
@@ -220,10 +225,10 @@ public final class PruebasTls {
         return esAceptado;
     }
 
-    private boolean send(TlsTransport client, InetSocketAddress address) {
+    private boolean enviar(TransporteTls cliente, InetSocketAddress direccion) {
         boolean esAceptado = false;
-        try (SSLSocket socket = client.connect(address)) {
-            requireSuite(socket);
+        try (SSLSocket socket = cliente.conectar(direccion)) {
+            comprobarSuite(socket);
             assertTrue("No se escribió trama", CODIFICADOR.escribirTrama(socket.getOutputStream(), MENSAJE));
             try (ResultadoLecturaTrama trama = CODIFICADOR.leerTrama(socket.getInputStream())) {
                 if (trama.obtenerEstado() == ResultadoLecturaTrama.Estado.ACEPTADA) {
@@ -241,7 +246,7 @@ public final class PruebasTls {
         return esAceptado;
     }
 
-    private static void requireSuite(SSLSocket socket) {
+    private static void comprobarSuite(SSLSocket socket) {
         assertTrue("Protocolos débiles activos", Arrays.equals(new String[]{"TLSv1.2"}, socket.getEnabledProtocols()));
         assertTrue("Protocolo no permitido", "TLSv1.2".equals(socket.getSession().getProtocol()));
         String suite = socket.getSession().getCipherSuite();

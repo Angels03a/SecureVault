@@ -73,7 +73,9 @@ public final class CifradoReposo {
             byte[] iv = new byte[BYTES_IV];
             generadorSeguro.nextBytes(iv);
             // Reservar incluso si el proceso falla despues: no reutilizar un IV ya consumido.
-            if (registroIv.reservar(identificadorClaveAes, huellaClaveAes.clone(), iv.clone())) {
+            ResultadoOperacion.Estado estadoReserva = registroIv.reservar(identificadorClaveAes,
+                    huellaClaveAes.clone(), iv.clone());
+            if (estadoReserva == ResultadoOperacion.Estado.ACEPTADO) {
                 Cipher cifrador = prepararCifrador(Cipher.ENCRYPT_MODE, campo, identificadorFila, iv);
                 byte[] contenidoCifrado = cifrador.doFinal(contenidoClaro);
                 int longitud = 2 * Integer.BYTES + identificadorClaveAscii.length + BYTES_IV + contenidoCifrado.length;
@@ -81,6 +83,8 @@ public final class CifradoReposo {
                 sobreCifrado.putInt(VERSION).putInt(identificadorClaveAscii.length).put(identificadorClaveAscii)
                         .put(iv).put(contenidoCifrado);
                 resultado = ResultadoOperacion.aceptado(sobreCifrado.array());
+            } else if (estadoReserva != ResultadoOperacion.Estado.RECHAZADO) {
+                resultado = ResultadoOperacion.fallido(estadoReserva);
             }
         }
         return resultado;

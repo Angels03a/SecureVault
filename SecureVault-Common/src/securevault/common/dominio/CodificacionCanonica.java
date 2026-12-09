@@ -12,29 +12,29 @@ final class CodificacionCanonica {
     }
 
     static void escribirTexto(DataOutputStream salida, String texto) throws IOException {
-        byte[] bytes = texto.getBytes(StandardCharsets.UTF_8);
+        byte[] bytesTexto = texto.getBytes(StandardCharsets.UTF_8);
         try {
-            salida.writeInt(bytes.length);
-            salida.write(bytes);
+            salida.writeInt(bytesTexto.length);
+            salida.write(bytesTexto);
         } finally {
-            Arrays.fill(bytes, (byte) 0);
+            Arrays.fill(bytesTexto, (byte) 0);
         }
     }
 
-    static boolean esTextoValido(String texto, int maximo) {
-        boolean valido = texto != null && !texto.isEmpty() && texto.length() <= maximo * 2;
-        if (valido) {
-            valido = texto.codePointCount(0, texto.length()) <= maximo
+    static boolean esTextoValido(String texto, int maximoCaracteres) {
+        boolean esValido = texto != null && !texto.isEmpty() && texto.length() <= maximoCaracteres * 2;
+        if (esValido) {
+            esValido = texto.codePointCount(0, texto.length()) <= maximoCaracteres
                     && Normalizer.isNormalized(texto, Normalizer.Form.NFC);
         }
         int indice = 0;
-        while (valido && indice < texto.length()) {
-            int codigo = texto.codePointAt(indice);
-            valido = !Character.isISOControl(codigo)
-                    && (codigo < Character.MIN_SURROGATE || codigo > Character.MAX_SURROGATE);
-            indice += Character.charCount(codigo);
+        while (esValido && indice < texto.length()) {
+            int puntoCodigo = texto.codePointAt(indice);
+            esValido = !Character.isISOControl(puntoCodigo)
+                    && (puntoCodigo < Character.MIN_SURROGATE || puntoCodigo > Character.MAX_SURROGATE);
+            indice += Character.charCount(puntoCodigo);
         }
-        return valido;
+        return esValido;
     }
 
     static boolean esIdentificadorClave(String identificador) {

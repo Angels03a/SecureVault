@@ -7,6 +7,7 @@ import java.security.KeyPairGenerator;
 import java.util.Arrays;
 import org.junit.Before;
 import org.junit.Test;
+import static securevault.common.dominio.PruebasOrdenCanonica.obtenerAceptado;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import securevault.common.seguridad.FirmaDigital;
@@ -25,27 +26,27 @@ public final class PruebasFirmaDigital {
 
     @Test
     public void verificar_firmaOriginal_valida() throws GeneralSecurityException {
-        byte[] firma = FirmaDigital.firmar(claves.getPrivate(), contenido).obtenerValor();
+        byte[] firma = obtenerAceptado(FirmaDigital.firmar(claves.getPrivate(), contenido));
         assertTrue(FirmaDigital.verificar(claves.getPublic(), contenido, firma));
     }
 
     @Test
     public void verificar_contenidoAlterado_invalida() throws GeneralSecurityException {
-        byte[] firma = FirmaDigital.firmar(claves.getPrivate(), contenido).obtenerValor();
+        byte[] firma = obtenerAceptado(FirmaDigital.firmar(claves.getPrivate(), contenido));
         contenido[0] ^= 1;
         assertFalse(FirmaDigital.verificar(claves.getPublic(), contenido, firma));
     }
 
     @Test
     public void verificar_firmaAlterada_invalida() throws GeneralSecurityException {
-        byte[] firma = FirmaDigital.firmar(claves.getPrivate(), contenido).obtenerValor();
+        byte[] firma = obtenerAceptado(FirmaDigital.firmar(claves.getPrivate(), contenido));
         firma[0] ^= 1;
         assertFalse(FirmaDigital.verificar(claves.getPublic(), contenido, firma));
     }
 
     @Test
     public void verificar_firmaTruncada_invalida() throws GeneralSecurityException {
-        byte[] firma = FirmaDigital.firmar(claves.getPrivate(), contenido).obtenerValor();
+        byte[] firma = obtenerAceptado(FirmaDigital.firmar(claves.getPrivate(), contenido));
         assertFalse(FirmaDigital.verificar(claves.getPublic(), contenido, Arrays.copyOf(firma, firma.length - 1)));
     }
 
@@ -54,7 +55,7 @@ public final class PruebasFirmaDigital {
         KeyPairGenerator generador = KeyPairGenerator.getInstance("RSA");
         generador.initialize(2048);
         KeyPair otrasClaves = generador.generateKeyPair();
-        byte[] firma = FirmaDigital.firmar(claves.getPrivate(), contenido).obtenerValor();
+        byte[] firma = obtenerAceptado(FirmaDigital.firmar(claves.getPrivate(), contenido));
         assertFalse(FirmaDigital.verificar(otrasClaves.getPublic(), contenido, firma));
     }
 
@@ -64,6 +65,13 @@ public final class PruebasFirmaDigital {
         generador.initialize(1024);
         KeyPair clavesDebiles = generador.generateKeyPair();
         assertFalse(FirmaDigital.firmar(clavesDebiles.getPrivate(), contenido).esAceptado());
+    }
+
+    @Test
+    public void verificar_claveDebil_rechazada() throws GeneralSecurityException {
+        KeyPairGenerator generador = KeyPairGenerator.getInstance("RSA");
+        generador.initialize(1024);
+        KeyPair clavesDebiles = generador.generateKeyPair();
         assertFalse(FirmaDigital.verificar(clavesDebiles.getPublic(), contenido, new byte[128]));
     }
 

@@ -18,6 +18,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import securevault.common.protocolo.CodigoRespuesta;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudAutenticacion;
 import securevault.core.persistencia.ResultadoAutenticacion.Estado;
 import securevault.core.seguridad.CifradoReposo;
@@ -43,8 +44,9 @@ public final class PruebasServicioAutenticacionJdbc {
         // Clave ficticia exclusiva de la prueba; no debe descifrar ninguna semilla real.
         CifradoReposo cifrado = new CifradoReposo("sv-prueba-servicio-ficticio", new byte[32], new RegistroIv() {
             @Override
-            public boolean reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
-                return false;
+            public ResultadoOperacion.Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes,
+                    byte[] iv) {
+                return ResultadoOperacion.Estado.RECHAZADO;
             }
         });
         servicio = new ServicioAutenticacion(conexiones, cifrado, INSTALACION, reloj);

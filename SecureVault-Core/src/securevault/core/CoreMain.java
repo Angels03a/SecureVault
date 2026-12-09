@@ -27,7 +27,7 @@ import securevault.common.transport.DiagnosticoArranque;
 import securevault.common.transport.DiagnosticoFallo;
 import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.ServidorAcotado;
-import securevault.common.transport.TlsTransport;
+import securevault.common.transport.TransporteTls;
 import securevault.core.persistencia.ConexionesMysql;
 import securevault.core.persistencia.RegistroIvJdbc;
 import securevault.core.persistencia.RegistroNoncesJdbc;
@@ -72,7 +72,7 @@ public final class CoreMain {
     }
 
     private static void iniciar() throws IOException, GeneralSecurityException, SQLException {
-        TlsTransport transporte = TlsTransport.mutualServer(ConfiguracionTls.identidad(
+        TransporteTls transporte = TransporteTls.crearServidorMutuo(ConfiguracionTls.identidad(
                 "SV_CORE_TLS_KEYSTORE", "SV_CORE_TLS_PASSWORD"), ConfiguracionTls.ruta("SV_PROXY_MTLS_CERT"));
         ConexionesMysql conexiones = ConexionesMysql.cargar();
         conexiones.verificar();

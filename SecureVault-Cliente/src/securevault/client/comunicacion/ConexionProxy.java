@@ -23,23 +23,23 @@ import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.transport.ConfiguracionTls;
 import securevault.common.transport.DiagnosticoFallo;
 import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.TlsTransport;
+import securevault.common.transport.TransporteTls;
 
 /** Transporte inicial para la futura interfaz JavaFX; no realiza autenticacion local. */
 public final class ConexionProxy {
     private static final Logger REGISTRO = Logger.getLogger(ConexionProxy.class.getName());
-    private final TlsTransport transporte;
+    private final TransporteTls transporte;
     private final InetSocketAddress destino;
     private final CodificadorTramas solicitudes = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE);
     private final CodificadorTramas respuestas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
-    public ConexionProxy(TlsTransport transporte, InetSocketAddress destino) {
+    public ConexionProxy(TransporteTls transporte, InetSocketAddress destino) {
         this.transporte = transporte;
         this.destino = destino;
     }
 
     public static ConexionProxy cargar() throws IOException, GeneralSecurityException {
-        TlsTransport transporte = TlsTransport.client(ConfiguracionTls.ruta("SV_PROXY_TLS_CERT"));
+        TransporteTls transporte = TransporteTls.crearCliente(ConfiguracionTls.ruta("SV_PROXY_TLS_CERT"));
         InetSocketAddress destino = new InetSocketAddress(ConfiguracionEntorno.obtenerValorObligatorio("SV_PROXY_HOST"),
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_PROXY_PORT"));
         return new ConexionProxy(transporte, destino);
@@ -89,7 +89,7 @@ public final class ConexionProxy {
         temporizador.setRemoveOnCancelPolicy(true);
         ResultadoOperacion<RespuestaTransporte> respuesta = ResultadoOperacion.rechazado();
         try (Socket tcp = new Socket(); PlazoConexion plazo = new PlazoConexion(tcp, temporizador)) {
-            try (SSLSocket proxy = transporte.connect(destino, tcp, temporizador)) {
+            try (SSLSocket proxy = transporte.conectar(destino, tcp, temporizador)) {
                 if (plazo.estaVigente() && solicitudes.escribirTrama(proxy.getOutputStream(), cuerpo)) {
                     respuesta = leerRespuesta(proxy, solicitud);
                 }

@@ -2,6 +2,7 @@ package securevault.pruebas;
 
 import org.junit.Test;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
 import org.junit.Before;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,8 @@ import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import securevault.common.protocolo.ResultadoOperacion;
+import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.core.seguridad.CampoCifrado;
 import securevault.core.seguridad.CifradoReposo;
 import securevault.core.seguridad.RegistroIv;
@@ -26,8 +29,12 @@ public final class PruebasCifradoReposo {
     private final Set<String> reservas = new HashSet<>();
     private final RegistroIv registro = new RegistroIv() {
         @Override
-        public boolean reservar(String kid, byte[] huella, byte[] iv) {
-            return reservas.add(Base64.getEncoder().encodeToString(iv));
+        public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
+            Estado estado = Estado.RECHAZADO;
+            if (reservas.add(Base64.getEncoder().encodeToString(iv))) {
+                estado = Estado.ACEPTADO;
+            }
+            return estado;
         }
     };
     private CifradoReposo cifrado;
@@ -89,14 +96,27 @@ public final class PruebasCifradoReposo {
     }
 
     @Test
-    public void cifrar_falloReserva_noEntregaSobre() throws GeneralSecurityException {
+    public void cifrar_reservaRechazada_noEntregaSobre() throws GeneralSecurityException {
         CifradoReposo rechazo = new CifradoReposo(KID, clave, new RegistroIv() {
             @Override
-            public boolean reservar(String kid, byte[] huella, byte[] iv) {
-                return false;
+            public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
+                return Estado.RECHAZADO;
             }
         });
-        assertTrue("reserva rechazada", !rechazo.cifrar(CampoCifrado.BENEFICIARIO, FILA, claro).esAceptado());
+        assertEquals(Estado.RECHAZADO, rechazo.cifrar(CampoCifrado.BENEFICIARIO, FILA, claro).obtenerEstado());
+    }
+
+    @Test
+    public void cifrar_falloTecnicoReserva_noEntregaSobre() throws GeneralSecurityException {
+        CifradoReposo fallo = new CifradoReposo(KID, clave, new RegistroIv() {
+            @Override
+            public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
+                return Estado.FALLO_TECNICO;
+            }
+        });
+        ResultadoOperacion<byte[]> resultado = fallo.cifrar(CampoCifrado.BENEFICIARIO, FILA, claro);
+        assertEquals(Estado.FALLO_TECNICO, resultado.obtenerEstado());
+        assertTrue(!resultado.esAceptado());
     }
 
     @Test

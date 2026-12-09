@@ -11,6 +11,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
+import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.core.persistencia.ConexionesMysql;
 import securevault.core.persistencia.RegistroIvJdbc;
 import securevault.core.persistencia.RegistroNoncesJdbc;
@@ -41,9 +42,9 @@ public final class PruebasFalloJdbc {
     }
 
     @Test
-    public void reservar_credencialIncorrecta_rechazaIv() {
+    public void reservar_credencialIncorrecta_informaFalloTecnico() {
         RegistroIvJdbc iv = new RegistroIvJdbc(conexiones);
-        assertFalse("sin acceso JDBC no se reserva IV",
+        assertEquals("sin acceso JDBC no se reserva IV", Estado.FALLO_TECNICO,
                 iv.reservar(UUID.randomUUID().toString(), aleatorio(32), aleatorio(12)));
     }
 

@@ -2,6 +2,7 @@ package securevault.pruebas;
 
 import org.junit.Test;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
 import org.junit.Before;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -23,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.core.persistencia.ConexionesMysql;
 import securevault.core.persistencia.RegistroIvJdbc;
 import securevault.core.persistencia.RegistroNoncesJdbc;
@@ -109,11 +111,12 @@ public final class PruebasPersistencia {
         String kid = UUID.randomUUID().toString();
         byte[] huella = MessageDigest.getInstance("SHA-256").digest(aleatorio(32));
         byte[] iv = aleatorio(12);
-        assertTrue("reserva IV persistente", registro.reservar(kid, huella, iv));
-        assertTrue("IV repetido", !new RegistroIvJdbc(conexiones).reservar(kid, huella, iv));
-        assertTrue("KID con otra clave", !registro.reservar(kid, aleatorio(32), aleatorio(12)));
-        assertTrue("misma clave con otro KID", !registro.reservar(UUID.randomUUID().toString(), huella, aleatorio(12)));
-        assertTrue("IV distinto", registro.reservar(kid, huella, aleatorio(12)));
+        assertEquals("reserva IV persistente", Estado.ACEPTADO, registro.reservar(kid, huella, iv));
+        assertEquals("IV repetido", Estado.RECHAZADO, new RegistroIvJdbc(conexiones).reservar(kid, huella, iv));
+        assertEquals("KID con otra clave", Estado.RECHAZADO, registro.reservar(kid, aleatorio(32), aleatorio(12)));
+        assertEquals("misma clave con otro KID", Estado.RECHAZADO,
+                registro.reservar(UUID.randomUUID().toString(), huella, aleatorio(12)));
+        assertEquals("IV distinto", Estado.ACEPTADO, registro.reservar(kid, huella, aleatorio(12)));
     }
 
     @Test

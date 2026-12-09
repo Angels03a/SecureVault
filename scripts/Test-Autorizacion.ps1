@@ -32,6 +32,7 @@ try {
     $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     $sources += Join-Path $root 'tests\securevault\common\protocolo\PruebasSolicitudSesion.java'
+    $sources += Join-Path $root 'tests\securevault\pruebas\CierreEjecutorPruebas.java'
     foreach ($clase in @('PruebasPoliticaRbac','PruebasAutorizacionJdbc','PruebasFalloAutorizacionJdbc',
             'PruebasCambiosCuentaJdbc')) {
         $sources += Join-Path $root "tests\securevault\core\persistencia\$clase.java"

@@ -17,11 +17,11 @@ import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
 import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.TlsTransport;
+import securevault.common.transport.TransporteTls;
 import securevault.proxy.seguridad.LimitadorIp;
 
 final class ReenviadorSolicitudes {
-    private final TlsTransport transporte;
+    private final TransporteTls transporte;
     private final InetSocketAddress direccionCore;
     private final AutenticadorM2m autenticador;
     private final LimitadorIp cuotaAcceso = LimitadorIp.paraAutenticacion(new LongSupplier() {
@@ -37,7 +37,7 @@ final class ReenviadorSolicitudes {
     private final CodificadorTramas codificadorRespuestas =
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
-    ReenviadorSolicitudes(TlsTransport transporte, InetSocketAddress direccionCore, AutenticadorM2m autenticador) {
+    ReenviadorSolicitudes(TransporteTls transporte, InetSocketAddress direccionCore, AutenticadorM2m autenticador) {
         this.transporte = transporte;
         this.direccionCore = direccionCore;
         this.autenticador = autenticador;
@@ -88,7 +88,7 @@ final class ReenviadorSolicitudes {
         boolean esProcesada = false;
         try (Socket tcp = new Socket()) {
             if (plazo.asociarSalida(tcp)) {
-                try (SSLSocket conexionCore = transporte.connect(direccionCore, tcp, temporizador)) {
+                try (SSLSocket conexionCore = transporte.conectar(direccionCore, tcp, temporizador)) {
                     if (codificadorSolicitudesM2m.escribirTrama(conexionCore.getOutputStream(), sobreM2m)) {
                         esProcesada = entregarRespuesta(conexionCore, conexion, solicitud);
                     }

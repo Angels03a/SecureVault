@@ -40,8 +40,8 @@ import securevault.common.protocolo.ResultadoLecturaTrama;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.transport.TlsIdentity;
-import securevault.common.transport.TlsTransport;
+import securevault.common.transport.IdentidadTls;
+import securevault.common.transport.TransporteTls;
 
 /** Pruebas de los procesos reales con certificados y PSK efimeros. */
 public final class PruebasRed {
@@ -96,7 +96,7 @@ public final class PruebasRed {
             assertTrue("Core disponible con identidad autorizada",
                     recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(CUERPO)));
             assertTrue("Proxy y Core disponibles mediante TLS",
-                    recibeRespuesta(TlsTransport.client(certificado("proxy-server")), puertoProxy, CUERPO));
+                    recibeRespuesta(TransporteTls.crearCliente(certificado("proxy-server")), puertoProxy, CUERPO));
         }
     }
 
@@ -133,7 +133,7 @@ public final class PruebasRed {
     @Test
     public void intercambiar_porProxy_devuelveDenegacion()
             throws IOException, GeneralSecurityException {
-        ConexionProxy cliente = new ConexionProxy(TlsTransport.client(certificado("proxy-server")),
+        ConexionProxy cliente = new ConexionProxy(TransporteTls.crearCliente(certificado("proxy-server")),
                 new InetSocketAddress(HOST, puertoProxy));
         assertTrue("Cliente Proxy Core devuelve UNAVAILABLE correlacionado",
                 cliente.enviar(CUERPO).obtenerValor() == CodigoRespuesta.UNAVAILABLE);
@@ -143,7 +143,7 @@ public final class PruebasRed {
 
     @Test
     public void enviar_certificadoNoConfiable_informaFalloSeguridad() throws IOException, GeneralSecurityException {
-        ConexionProxy cliente = new ConexionProxy(TlsTransport.client(certificado("core-server")),
+        ConexionProxy cliente = new ConexionProxy(TransporteTls.crearCliente(certificado("core-server")),
                 new InetSocketAddress(HOST, puertoProxy));
 
         ResultadoOperacion<CodigoRespuesta> respuesta = cliente.enviar(CUERPO);
@@ -155,12 +155,13 @@ public final class PruebasRed {
     @Test
     public void intercambiar_mtlsYMac_rechazaAtaques()
             throws IOException, GeneralSecurityException {
-        TlsTransport sinIdentidad = TlsTransport.client(certificado("core-server"));
+        TransporteTls sinIdentidad = TransporteTls.crearCliente(certificado("core-server"));
         byte[] sobre = autenticador.crearSobreAutenticado(CUERPO);
         assertTrue("Core exige mTLS", !recibeRespuesta(sinIdentidad, puertoCore, sobre));
-        TlsTransport identidadAjena = TlsTransport.mutualClient(certificado("core-server"), identidad("outsider"));
+        TransporteTls identidadAjena = TransporteTls.crearClienteMutuo(certificado("core-server"),
+                identidad("outsider"));
         assertTrue("certificado ajeno rechazado", !recibeRespuesta(identidadAjena, puertoCore, sobre));
-        TlsTransport autorizado = transporteMutuo();
+        TransporteTls autorizado = transporteMutuo();
         assertTrue("mTLS sin sobre HMAC rechazado", !recibeRespuesta(autorizado, puertoCore, CUERPO));
         byte[] alterado = sobre.clone();
         alterado[alterado.length - 1] ^= 1;
@@ -173,7 +174,7 @@ public final class PruebasRed {
     public void intercambiar_jsonInvalido_rechaza()
             throws IOException, GeneralSecurityException {
         byte[] invalido = "{\"version\":1,\"version\":1}".getBytes(StandardCharsets.UTF_8);
-        TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
+        TransporteTls cliente = TransporteTls.crearCliente(certificado("proxy-server"));
         assertTrue("Proxy rechaza JSON duplicado", !recibeRespuesta(cliente, puertoProxy, invalido));
         assertTrue("Core revalida JSON autenticado por HMAC",
                 !recibeRespuesta(transporteMutuo(), puertoCore, autenticador.crearSobreAutenticado(invalido)));
@@ -217,9 +218,9 @@ public final class PruebasRed {
     @Test
     public void leer_traficoLento_abortaPorDeadline()
             throws IOException, GeneralSecurityException {
-        TlsTransport cliente = TlsTransport.client(certificado("proxy-server"));
+        TransporteTls cliente = TransporteTls.crearCliente(certificado("proxy-server"));
         ScheduledThreadPoolExecutor escritor = new ScheduledThreadPoolExecutor(1);
-        try (SSLSocket conexion = cliente.connect(new InetSocketAddress(HOST, puertoProxy))) {
+        try (SSLSocket conexion = cliente.conectar(new InetSocketAddress(HOST, puertoProxy))) {
             conexion.setSoTimeout(26000);
             DataOutputStream salida = new DataOutputStream(conexion.getOutputStream());
             salida.writeInt(1000);
@@ -255,9 +256,9 @@ public final class PruebasRed {
         }
     }
 
-    private boolean recibeRespuesta(TlsTransport transporte, int puerto, byte[] cuerpo) {
+    private boolean recibeRespuesta(TransporteTls transporte, int puerto, byte[] cuerpo) {
         boolean esAceptada = false;
-        try (SSLSocket conexion = transporte.connect(new InetSocketAddress(HOST, puerto))) {
+        try (SSLSocket conexion = transporte.conectar(new InetSocketAddress(HOST, puerto))) {
             tramas.escribirTrama(conexion.getOutputStream(), cuerpo);
             try (ResultadoLecturaTrama trama = tramas.leerTrama(conexion.getInputStream())) {
                 SolicitudTransporte solicitud = SolicitudTransporte.interpretar(CUERPO).obtenerValor();
@@ -277,12 +278,12 @@ public final class PruebasRed {
         return esAceptada;
     }
 
-    private TlsTransport transporteMutuo() throws IOException, GeneralSecurityException {
-        return TlsTransport.mutualClient(certificado("core-server"), identidad("proxy-client"));
+    private TransporteTls transporteMutuo() throws IOException, GeneralSecurityException {
+        return TransporteTls.crearClienteMutuo(certificado("core-server"), identidad("proxy-client"));
     }
 
-    private TlsIdentity identidad(String nombre) throws IOException, GeneralSecurityException {
-        return TlsIdentity.load(almacen(nombre), claveTls.toCharArray());
+    private IdentidadTls identidad(String nombre) throws IOException, GeneralSecurityException {
+        return IdentidadTls.cargar(almacen(nombre), claveTls.toCharArray());
     }
 
     private Path certificado(String nombre) {
@@ -377,7 +378,7 @@ public final class PruebasRed {
         pruebas.esPruebaAutenticacion = true;
         try {
             pruebas.preparar();
-            ConexionProxy cliente = new ConexionProxy(TlsTransport.client(pruebas.certificado("proxy-server")),
+            ConexionProxy cliente = new ConexionProxy(TransporteTls.crearCliente(pruebas.certificado("proxy-server")),
                     new InetSocketAddress(HOST, pruebas.puertoProxy));
             new PruebaAccesoHumano(cliente, pruebas.claveJwtPrueba).comprobar(consola);
         } finally {

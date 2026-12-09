@@ -88,7 +88,8 @@ public final class AprovisionarUsuario {
             limpiar(contrasena);
             if (hash.esAceptado()) {
                 try {
-                    ResultadoOperacion<byte[]> sobre = cifrado.cifrar(CampoCifrado.SEMILLA_TOTP, identificador, semilla);
+                    ResultadoOperacion<byte[]> sobre = cifrado.cifrar(CampoCifrado.SEMILLA_TOTP,
+                            identificador, semilla);
                     if (sobre.esAceptado()) {
                         ResultadoOperacion<Long> intervalo = confirmarAutenticador(consola, semilla, totp);
                         if (intervalo.esAceptado()) {

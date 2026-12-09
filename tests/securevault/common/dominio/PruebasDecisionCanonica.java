@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import org.junit.Test;
+import static securevault.common.dominio.PruebasOrdenCanonica.obtenerAceptado;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -35,9 +36,13 @@ public final class PruebasDecisionCanonica {
     }
 
     @Test
-    public void crear_versionIncorrecta_rechazada() throws NoSuchAlgorithmException {
+    public void crear_versionCero_rechazada() throws NoSuchAlgorithmException {
         assertFalse(DecisionCanonica.crear(ORDEN, new byte[32], new byte[256], SUPERVISOR, "supervisor-1",
                 DecisionCanonica.Decision.AUTORIZADA, SESION, RETO, 0).esAceptado());
+    }
+
+    @Test
+    public void crear_versionFueraDeRango_rechazada() throws NoSuchAlgorithmException {
         assertFalse(DecisionCanonica.crear(ORDEN, new byte[32], new byte[256], SUPERVISOR, "supervisor-1",
                 DecisionCanonica.Decision.AUTORIZADA, SESION, RETO, 0x100000000L).esAceptado());
     }
@@ -77,7 +82,7 @@ public final class PruebasDecisionCanonica {
 
     private static DecisionCanonica crear(byte[] hash, byte[] firma, DecisionCanonica.Decision decision)
             throws NoSuchAlgorithmException {
-        return DecisionCanonica.crear(ORDEN, hash, firma, SUPERVISOR, "supervisor-1", decision,
-                SESION, RETO, 1).obtenerValor();
+        return obtenerAceptado(DecisionCanonica.crear(ORDEN, hash, firma, SUPERVISOR, "supervisor-1", decision,
+                SESION, RETO, 1));
     }
 }

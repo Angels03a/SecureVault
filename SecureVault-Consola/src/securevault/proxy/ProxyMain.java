@@ -25,7 +25,7 @@ import securevault.common.transport.DiagnosticoArranque;
 import securevault.common.transport.DiagnosticoFallo;
 import securevault.common.transport.PlazoConexion;
 import securevault.common.transport.ServidorAcotado;
-import securevault.common.transport.TlsTransport;
+import securevault.common.transport.TransporteTls;
 import securevault.proxy.seguridad.LimitadorIp;
 
 public final class ProxyMain {
@@ -63,9 +63,9 @@ public final class ProxyMain {
     }
 
     private static void iniciar() throws IOException, GeneralSecurityException {
-        TlsTransport entrada = TlsTransport.server(ConfiguracionTls.identidad(
+        TransporteTls entrada = TransporteTls.crearServidor(ConfiguracionTls.identidad(
                 "SV_PROXY_TLS_KEYSTORE", "SV_PROXY_TLS_PASSWORD"));
-        TlsTransport salida = TlsTransport.mutualClient(ConfiguracionTls.ruta("SV_CORE_TLS_CERT"),
+        TransporteTls salida = TransporteTls.crearClienteMutuo(ConfiguracionTls.ruta("SV_CORE_TLS_CERT"),
                 ConfiguracionTls.identidad("SV_PROXY_MTLS_KEYSTORE", "SV_PROXY_MTLS_PASSWORD"));
         InetSocketAddress destino = new InetSocketAddress("127.0.0.1",
                 ConfiguracionEntorno.obtenerPuertoObligatorio("SV_CORE_PORT"));

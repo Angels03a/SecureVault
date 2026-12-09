@@ -15,8 +15,9 @@ public final class ConfiguracionTls {
         return Paths.get(ConfiguracionEntorno.obtenerValorObligatorio(variable));
     }
 
-    public static TlsIdentity identidad(String variableRuta, String variableClave)
+    public static IdentidadTls identidad(String variableRuta, String variableClave)
             throws IOException, GeneralSecurityException {
-        return TlsIdentity.load(ruta(variableRuta), ConfiguracionEntorno.obtenerSecretoObligatorio(variableClave));
+        return IdentidadTls.cargar(ruta(variableRuta),
+                ConfiguracionEntorno.obtenerSecretoObligatorio(variableClave));
     }
 }

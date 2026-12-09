@@ -17,42 +17,42 @@ public final class FirmaDigital {
     private FirmaDigital() {
     }
 
-    public static ResultadoOperacion<byte[]> firmar(PrivateKey clave, byte[] contenido)
+    public static ResultadoOperacion<byte[]> firmar(PrivateKey claveRsa, byte[] contenidoFirmado)
             throws GeneralSecurityException {
         ResultadoOperacion<byte[]> firma = ResultadoOperacion.rechazado();
-        if (esClaveValida(clave) && contenido != null && contenido.length > 0) {
-            Signature mecanismo = Signature.getInstance("SHA256withRSA");
-            mecanismo.initSign(clave);
-            mecanismo.update(contenido);
-            firma = ResultadoOperacion.aceptado(mecanismo.sign());
+        if (esClaveValida(claveRsa) && contenidoFirmado != null && contenidoFirmado.length > 0) {
+            Signature algoritmoFirma = Signature.getInstance("SHA256withRSA");
+            algoritmoFirma.initSign(claveRsa);
+            algoritmoFirma.update(contenidoFirmado);
+            firma = ResultadoOperacion.aceptado(algoritmoFirma.sign());
         }
         return firma;
     }
 
-    public static boolean verificar(PublicKey clave, byte[] contenido, byte[] firma)
+    public static boolean verificar(PublicKey claveRsa, byte[] contenidoFirmado, byte[] firma)
             throws GeneralSecurityException {
-        boolean valida = false;
-        if (esClaveValida(clave) && contenido != null && contenido.length > 0 && firma != null
-                && esFirmaValida((RSAKey) clave, firma)) {
-            Signature mecanismo = Signature.getInstance("SHA256withRSA");
-            mecanismo.initVerify(clave);
-            mecanismo.update(contenido);
-            valida = mecanismo.verify(firma);
+        boolean esValida = false;
+        if (esClaveValida(claveRsa) && contenidoFirmado != null && contenidoFirmado.length > 0 && firma != null
+                && esFirmaBienFormada((RSAKey) claveRsa, firma)) {
+            Signature algoritmoFirma = Signature.getInstance("SHA256withRSA");
+            algoritmoFirma.initVerify(claveRsa);
+            algoritmoFirma.update(contenidoFirmado);
+            esValida = algoritmoFirma.verify(firma);
         }
-        return valida;
+        return esValida;
     }
 
-    private static boolean esFirmaValida(RSAKey clave, byte[] firma) {
-        int longitud = (clave.getModulus().bitLength() + 7) / 8;
-        return firma.length == longitud && new BigInteger(1, firma).compareTo(clave.getModulus()) < 0;
+    private static boolean esFirmaBienFormada(RSAKey claveRsa, byte[] firma) {
+        int longitud = (claveRsa.getModulus().bitLength() + 7) / 8;
+        return firma.length == longitud && new BigInteger(1, firma).compareTo(claveRsa.getModulus()) < 0;
     }
 
-    private static boolean esClaveValida(Key clave) {
-        boolean valida = false;
-        if (clave instanceof RSAKey && "RSA".equals(clave.getAlgorithm())) {
-            int bits = ((RSAKey) clave).getModulus().bitLength();
-            valida = bits >= MIN_BITS_RSA && bits <= MAX_BITS_RSA;
+    private static boolean esClaveValida(Key claveRsa) {
+        boolean esValida = false;
+        if (claveRsa instanceof RSAKey && "RSA".equals(claveRsa.getAlgorithm())) {
+            int bits = ((RSAKey) claveRsa).getModulus().bitLength();
+            esValida = bits >= MIN_BITS_RSA && bits <= MAX_BITS_RSA;
         }
-        return valida;
+        return esValida;
     }
 }

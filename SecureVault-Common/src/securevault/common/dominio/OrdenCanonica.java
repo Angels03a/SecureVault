@@ -14,20 +14,21 @@ import securevault.common.protocolo.ResultadoOperacion;
 
 /** Representacion inmutable SV-ORDER-v1. La identidad y la clave deben autenticarse en Core. */
 public final class OrdenCanonica {
-    private final String identificador;
-    private final String operador;
-    private final String llaveOperador;
+    private final String identificadorOrden;
+    private final String identificadorOperador;
+    private final String identificadorClaveOperador;
     private final Monto monto;
     private final String moneda;
     private final String beneficiario;
     private final String descripcion;
     private final List<RespaldoCanonico> respaldos;
 
-    private OrdenCanonica(String identificador, String operador, String llaveOperador, Monto monto,
+    private OrdenCanonica(String identificadorOrden, String identificadorOperador,
+            String identificadorClaveOperador, Monto monto,
             String moneda, String beneficiario, String descripcion, List<RespaldoCanonico> respaldos) {
-        this.identificador = identificador;
-        this.operador = operador;
-        this.llaveOperador = llaveOperador;
+        this.identificadorOrden = identificadorOrden;
+        this.identificadorOperador = identificadorOperador;
+        this.identificadorClaveOperador = identificadorClaveOperador;
         this.monto = monto;
         this.moneda = moneda;
         this.beneficiario = beneficiario;
@@ -35,23 +36,38 @@ public final class OrdenCanonica {
         this.respaldos = respaldos;
     }
 
-    // La factoria conserva los campos independientes de ORDER-v1 sin agregar un DTO mutable artificial.
-    public static ResultadoOperacion<OrdenCanonica> crear(String identificador, String operador,
-            String llaveOperador, Monto monto, String moneda, String beneficiario, String descripcion,
+    // Excepcion de 8 parametros: campos independientes de ORDER-v1; no se duplica el modelo firmado.
+    public static ResultadoOperacion<OrdenCanonica> crear(String identificadorOrden, String identificadorOperador,
+            String identificadorClaveOperador, Monto monto, String moneda, String beneficiario, String descripcion,
             List<RespaldoCanonico> respaldos) {
         ResultadoOperacion<OrdenCanonica> orden = ResultadoOperacion.rechazado();
-        if (CodificacionCanonica.esUuidCanonico(identificador) && CodificacionCanonica.esUuidCanonico(operador)
-                && CodificacionCanonica.esIdentificadorClave(llaveOperador) && monto != null && "MXN".equals(moneda)
-                && CodificacionCanonica.esTextoValido(beneficiario, 120)
-                && CodificacionCanonica.esTextoValido(descripcion, 1024) && respaldos != null
+        if (esIdentidadValida(identificadorOrden, identificadorOperador, identificadorClaveOperador)
+                && esMontoValido(monto, moneda)
+                && esDatosDescriptivosValidos(beneficiario, descripcion) && respaldos != null
                 && respaldos.size() >= 1 && respaldos.size() <= 3) {
             List<RespaldoCanonico> copia = new ArrayList<RespaldoCanonico>(respaldos);
             if (sonRespaldosValidos(copia)) {
-                orden = ResultadoOperacion.aceptado(new OrdenCanonica(identificador, operador, llaveOperador,
-                        monto, moneda, beneficiario, descripcion, copia));
+                orden = ResultadoOperacion.aceptado(new OrdenCanonica(identificadorOrden, identificadorOperador,
+                        identificadorClaveOperador, monto, moneda, beneficiario, descripcion, copia));
             }
         }
         return orden;
+    }
+
+    private static boolean esIdentidadValida(String identificadorOrden, String identificadorOperador,
+            String identificadorClaveOperador) {
+        return CodificacionCanonica.esUuidCanonico(identificadorOrden)
+                && CodificacionCanonica.esUuidCanonico(identificadorOperador)
+                && CodificacionCanonica.esIdentificadorClave(identificadorClaveOperador);
+    }
+
+    private static boolean esMontoValido(Monto monto, String moneda) {
+        return monto != null && "MXN".equals(moneda);
+    }
+
+    private static boolean esDatosDescriptivosValidos(String beneficiario, String descripcion) {
+        return CodificacionCanonica.esTextoValido(beneficiario, 120)
+                && CodificacionCanonica.esTextoValido(descripcion, 1024);
     }
 
     private static boolean sonRespaldosValidos(List<RespaldoCanonico> respaldos) {
@@ -66,12 +82,12 @@ public final class OrdenCanonica {
     }
 
     public byte[] obtenerBytesCanonicos() throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (DataOutputStream salida = new DataOutputStream(bytes)) {
+        ByteArrayOutputStream bytesCanonicos = new ByteArrayOutputStream();
+        try (DataOutputStream salida = new DataOutputStream(bytesCanonicos)) {
             CodificacionCanonica.escribirTexto(salida, "SV-ORDER-v1");
-            CodificacionCanonica.escribirTexto(salida, identificador);
-            CodificacionCanonica.escribirTexto(salida, operador);
-            CodificacionCanonica.escribirTexto(salida, llaveOperador);
+            CodificacionCanonica.escribirTexto(salida, identificadorOrden);
+            CodificacionCanonica.escribirTexto(salida, identificadorOperador);
+            CodificacionCanonica.escribirTexto(salida, identificadorClaveOperador);
             CodificacionCanonica.escribirTexto(salida, monto.obtenerTextoCanonico());
             CodificacionCanonica.escribirTexto(salida, moneda);
             CodificacionCanonica.escribirTexto(salida, beneficiario);
@@ -81,17 +97,17 @@ public final class OrdenCanonica {
                 respaldos.get(posicion).escribir(salida, posicion);
             }
         }
-        return bytes.toByteArray();
+        return bytesCanonicos.toByteArray();
     }
 
     public byte[] obtenerHash() throws IOException, NoSuchAlgorithmException {
-        byte[] bytes = obtenerBytesCanonicos();
-        byte[] hash;
+        byte[] bytesCanonicos = obtenerBytesCanonicos();
+        byte[] hashOrden;
         try {
-            hash = MessageDigest.getInstance("SHA-256").digest(bytes);
+            hashOrden = MessageDigest.getInstance("SHA-256").digest(bytesCanonicos);
         } finally {
-            Arrays.fill(bytes, (byte) 0);
+            Arrays.fill(bytesCanonicos, (byte) 0);
         }
-        return hash;
+        return hashOrden;
     }
 }
