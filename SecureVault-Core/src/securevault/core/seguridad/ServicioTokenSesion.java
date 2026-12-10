@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
@@ -55,23 +56,52 @@ public final class ServicioTokenSesion {
     }
 
     public static ServicioTokenSesion cargar(Clock reloj) {
-        byte[] clave = new byte[0];
+        byte[] clave = cargarClaveConfigurada();
         ServicioTokenSesion servicio;
+        try {
+            servicio = new ServicioTokenSesion(clave, reloj);
+        } finally {
+            Arrays.fill(clave, (byte) 0);
+        }
+        return servicio;
+    }
+
+    /** No cambia los claims JWT. La version del registro determina la clave usada por el Core financiero. */
+    public static ServicioTokenSesion cargarParaRegistro(Clock reloj, RegistroClavesFirma registro)
+            throws IOException, GeneralSecurityException {
+        byte[] secreto = cargarClaveConfigurada();
+        ServicioTokenSesion servicio;
+        try {
+            byte[] clave = registro.derivarClaveSesion(secreto);
+            try {
+                servicio = new ServicioTokenSesion(clave, reloj);
+            } finally {
+                Arrays.fill(clave, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(secreto, (byte) 0);
+        }
+        return servicio;
+    }
+
+    private static byte[] cargarClaveConfigurada() {
+        byte[] clave;
         try {
             String valor = ConfiguracionEntorno.obtenerValorObligatorio("SV_JWT_KEY_BASE64");
             if (valor.length() > 88) {
                 throw new ConfiguracionInvalidaException("Longitud de clave JWT invalida");
             }
             clave = Base64.getDecoder().decode(valor);
-            servicio = new ServicioTokenSesion(clave, reloj);
         } catch (IllegalArgumentException excepcion) {
             ConfiguracionInvalidaException fallo = new ConfiguracionInvalidaException("Clave JWT Base64 invalida");
             fallo.initCause(excepcion);
             throw fallo;
-        } finally {
-            Arrays.fill(clave, (byte) 0);
         }
-        return servicio;
+        if (clave.length < 32 || clave.length > 64) {
+            Arrays.fill(clave, (byte) 0);
+            throw new ConfiguracionInvalidaException("Longitud de clave JWT invalida");
+        }
+        return clave;
     }
 
     /** Solo invocar despues del commit de autenticacion humana. La API JWT requiere String. */

@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -95,6 +96,27 @@ public final class OrdenCanonica {
             escribirRespaldos(salida);
         }
         return bytesCanonicos.toByteArray();
+    }
+
+    public String obtenerIdentificadorOrden() {
+        return identificadorOrden;
+    }
+
+    public String obtenerMontoCanonico() {
+        return monto.obtenerTextoCanonico();
+    }
+
+    public String obtenerBeneficiario() {
+        return beneficiario;
+    }
+
+    public String obtenerDescripcion() {
+        return descripcion;
+    }
+
+    /** Lista de descriptores inmutables; no expone la coleccion interna. */
+    public List<RespaldoCanonico> obtenerRespaldos() {
+        return Collections.unmodifiableList(new ArrayList<RespaldoCanonico>(respaldos));
     }
 
     public String obtenerIdentificadorOperador() {

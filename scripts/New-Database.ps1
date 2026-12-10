@@ -8,7 +8,8 @@ $root = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path -LiteralPath $MySqlExe -PathType Leaf)) { throw 'No se encontro mysql.exe.' }
 if (-not (Test-Path -LiteralPath $CaPem -PathType Leaf)) { throw 'CA MySQL no encontrada.' }
 $sql = (Get-Content -LiteralPath (Join-Path $root 'sql\01-esquema.sql') -Raw) + "`n" +
-       (Get-Content -LiteralPath (Join-Path $root 'sql\02-permisos.sql') -Raw)
+       (Get-Content -LiteralPath (Join-Path $root 'sql\02-permisos.sql') -Raw) + "`n" +
+       (Get-Content -LiteralPath (Join-Path $root 'sql\06-migrar-finanzas.sql') -Raw)
 if ($Modo -eq 'Pruebas') {
     $sql = $sql.Replace('securevault', 'securevault_pruebas').Replace('sv_core', 'sv_core_prueba')
     $sql += @'

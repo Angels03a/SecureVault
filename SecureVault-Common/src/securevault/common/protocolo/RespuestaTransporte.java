@@ -3,6 +3,7 @@ package securevault.common.protocolo;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import securevault.common.seguridad.CredencialLecturaUnica;
@@ -18,14 +19,23 @@ public final class RespuestaTransporte implements AutoCloseable {
     private static final Pattern TOKEN = Pattern.compile(FORMATO_JWT);
     private static final Pattern RESPUESTA_MFA = Pattern.compile(INICIO_OK
             + "\"token\":\"(" + FORMATO_JWT + ")\"\\}\\}");
+    private static final Pattern RESPUESTA_ORDEN = Pattern.compile(INICIO_OK
+            + "\"orderId\":\"(" + UUID_CANONICO + ")\"\\}\\}");
     private final CodigoRespuesta codigo;
+    private final UUID identificadorOrden;
     private final String identificadorVerificacion;
     private final long venceUtc;
     private final CredencialLecturaUnica tokenSesion;
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token) {
+        this(codigo, identificadorVerificacion, venceUtc, token, null);
+    }
+
+    private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
+            char[] token, UUID identificadorOrden) {
         this.codigo = codigo;
+        this.identificadorOrden = identificadorOrden;
         this.identificadorVerificacion = identificadorVerificacion;
         this.venceUtc = venceUtc;
         if (token != null) {
@@ -37,6 +47,14 @@ public final class RespuestaTransporte implements AutoCloseable {
 
     public CodigoRespuesta obtenerCodigo() {
         return codigo;
+    }
+
+    public ResultadoOperacion<UUID> obtenerIdentificadorOrden() {
+        ResultadoOperacion<UUID> orden = ResultadoOperacion.rechazado();
+        if (identificadorOrden != null) {
+            orden = ResultadoOperacion.aceptado(identificadorOrden);
+        }
+        return orden;
     }
 
     public ResultadoOperacion<String> obtenerIdentificadorVerificacion() {
@@ -106,6 +124,14 @@ public final class RespuestaTransporte implements AutoCloseable {
                 + "\",\"code\":\"OK\"}").getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** Confirmacion minima, solo despues del commit financiero. */
+    public static byte[] crearOrdenConfirmada(SolicitudTransporte solicitud, UUID orden) {
+        if (solicitud.obtenerAccion() != AccionProtocolo.CREATE_ORDER || orden == null) {
+            throw new IllegalArgumentException("Confirmacion de orden invalida");
+        }
+        return (crearInicio(solicitud) + "\"orderId\":\"" + orden + "\"}}").getBytes(StandardCharsets.US_ASCII);
+    }
+
     private static String crearInicio(SolicitudTransporte solicitud) {
         return "{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
                 + "\",\"code\":\"OK\",\"payload\":{";
@@ -119,7 +145,7 @@ public final class RespuestaTransporte implements AutoCloseable {
             if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT
                     && Arrays.equals(respuesta, crearCierreSesion(solicitud))) {
                 interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0, null));
-            } else if (!interpretada.esAceptado() && !solicitud.obtenerAccion().requiereToken()) {
+            } else if (!interpretada.esAceptado() && permiteRespuestaConPayload(solicitud.obtenerAccion())) {
                 ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
                 if (lectura.esAceptado()) {
                     char[] caracteres = lectura.obtenerValor();
@@ -132,6 +158,10 @@ public final class RespuestaTransporte implements AutoCloseable {
             }
         }
         return interpretada;
+    }
+
+    private static boolean permiteRespuestaConPayload(AccionProtocolo accion) {
+        return !accion.requiereToken() || accion == AccionProtocolo.CREATE_ORDER;
     }
 
     private static ResultadoOperacion<RespuestaTransporte> interpretarRechazo(byte[] respuesta,
@@ -151,6 +181,9 @@ public final class RespuestaTransporte implements AutoCloseable {
                 || codigo == CodigoRespuesta.UNAUTHENTICATED;
         if (solicitud.obtenerAccion().requiereToken()) {
             permitido = permitido || codigo == CodigoRespuesta.FORBIDDEN;
+            if (solicitud.obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+                permitido = permitido || codigo == CodigoRespuesta.CONFLICT;
+            }
         } else {
             permitido = permitido || codigo == CodigoRespuesta.RATE_LIMITED;
         }
@@ -168,6 +201,12 @@ public final class RespuestaTransporte implements AutoCloseable {
                     interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK,
                             verificacion.group(2), vence, null));
                 }
+            }
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+            Matcher orden = RESPUESTA_ORDEN.matcher(CharBuffer.wrap(respuesta));
+            if (coincideSolicitud(orden, solicitud)) {
+                interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
+                        null, UUID.fromString(orden.group(2))));
             }
         } else if (solicitud.obtenerAccion() == AccionProtocolo.MFA_VERIFY) {
             Matcher sesion = RESPUESTA_MFA.matcher(CharBuffer.wrap(respuesta));

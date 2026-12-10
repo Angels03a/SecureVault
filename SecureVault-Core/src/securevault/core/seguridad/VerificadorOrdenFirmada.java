@@ -39,6 +39,20 @@ public final class VerificadorOrdenFirmada {
         return ordenVerificada;
     }
 
+    /** Solo para reconciliar una intencion previamente confirmada; nunca autoriza un efecto nuevo. */
+    public boolean verificarHistorica(IdentidadSesion identidad, OrdenFirmada solicitud)
+            throws IOException, GeneralSecurityException {
+        boolean esValida = false;
+        if (correspondeAlTitular(identidad, solicitud)) {
+            OrdenCanonica orden = solicitud.obtenerOrden();
+            ResultadoOperacion<ClavePublicaFirma> clave = registro.buscarHistorica(
+                    identidad.obtenerIdentificadorUsuario(),
+                    orden.obtenerIdentificadorClaveOperador());
+            esValida = clave.esAceptado() && verificarFirma(clave.obtenerValor(), solicitud);
+        }
+        return esValida;
+    }
+
     private static boolean correspondeAlTitular(IdentidadSesion identidad, OrdenFirmada solicitud) {
         boolean corresponde = identidad != null && solicitud != null && solicitud.estaAbierta();
         if (corresponde) {

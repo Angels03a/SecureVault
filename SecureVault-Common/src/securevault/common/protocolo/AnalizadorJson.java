@@ -1,6 +1,9 @@
 package securevault.common.protocolo;
 
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import securevault.common.dominio.OrdenFirmada;
+import securevault.common.dominio.RespaldoCanonico;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -32,6 +35,7 @@ final class AnalizadorJson {
     private String identificadorVerificacion;
     private char[] contrasena;
     private char[] codigoTotp;
+    private CargaOrdenJson cargaOrden;
 
     AnalizadorJson(char[] entrada) {
         this.entrada = entrada;
@@ -75,6 +79,29 @@ final class AnalizadorJson {
             if (tokenSesion != null) {
                 Arrays.fill(tokenSesion, '\0');
             }
+        }
+        return solicitud;
+    }
+
+    ResultadoOperacion<SolicitudSesion> interpretarCreacionOrden() throws NoSuchAlgorithmException {
+        esLecturaSesion = true;
+        ResultadoOperacion<SolicitudSesion> solicitud = ResultadoOperacion.rechazado();
+        try (CargaOrdenJson carga = new CargaOrdenJson()) {
+            cargaOrden = carga;
+            ResultadoOperacion<SolicitudTransporte> transporte = interpretarSolicitud();
+            if (transporte.esAceptado() && accion == AccionProtocolo.CREATE_ORDER) {
+                ResultadoOperacion<OrdenFirmada> orden = carga.construir();
+                if (orden.esAceptado()) {
+                    solicitud = ResultadoOperacion.aceptado(new SolicitudSesion(transporte.obtenerValor(),
+                            tokenSesion, orden.obtenerValor()));
+                    tokenSesion = null;
+                }
+            }
+        } finally {
+            if (tokenSesion != null) {
+                Arrays.fill(tokenSesion, '\0');
+            }
+            cargaOrden = null;
         }
         return solicitud;
     }
@@ -146,12 +173,66 @@ final class AnalizadorJson {
             leerCampoRaiz(nombre);
         } else if (esLecturaAcceso && profundidad == 2) {
             leerCampoAcceso(nombre);
+        } else if (cargaOrden != null) {
+            leerCampoFinanciero(nombre, profundidad);
         } else {
             if (profundidad == 2) {
                 tieneCamposPayload = true;
             }
             leerValor(profundidad);
         }
+    }
+
+    private void leerCampoFinanciero(String nombre, int profundidad) {
+        if (profundidad == 2 && "attachments".equals(nombre)) {
+            leerRespaldos();
+        } else if (profundidad == 2 && "signature".equals(nombre)) {
+            cargaOrden.recibirFirma(leerBase64(CargaOrdenJson.MAX_BYTES_FIRMA));
+        } else if (profundidad == 3 && "content".equals(nombre)) {
+            cargaOrden.recibirContenido(leerBase64(RespaldoCanonico.MAX_BYTES));
+        } else {
+            int maximo = CargaOrdenJson.obtenerLimiteCampo(nombre, profundidad);
+            if (maximo > 0) {
+                cargaOrden.recibirCampo(nombre, leerCadena(maximo), profundidad);
+            } else {
+                esValido = false;
+            }
+        }
+    }
+
+    private void leerRespaldos() {
+        exigir('[');
+        boolean tieneElementos = esValido && !consumir(']');
+        while (esValido && tieneElementos) {
+            esValido = cargaOrden.iniciarRespaldo();
+            if (esValido) {
+                leerObjeto(3);
+                tieneElementos = esValido && consumir(',');
+                if (!tieneElementos) {
+                    exigir(']');
+                }
+            }
+        }
+    }
+
+    private byte[] leerBase64(int maximoBytes) {
+        int maximoCaracteres = ((maximoBytes + 2) / 3) * 4;
+        char[] caracteres = leerCadenaEnArreglo(maximoCaracteres);
+        byte[] contenido = new byte[0];
+        try {
+            ResultadoOperacion<byte[]> lectura = CargaOrdenJson.decodificarBase64(caracteres, maximoBytes);
+            if (esValido && lectura.esAceptado()) {
+                contenido = lectura.obtenerValor();
+            } else {
+                esValido = false;
+                if (lectura.esAceptado()) {
+                    Arrays.fill(lectura.obtenerValor(), (byte) 0);
+                }
+            }
+        } finally {
+            Arrays.fill(caracteres, '\0');
+        }
+        return contenido;
     }
 
     private void leerCampoRaiz(String nombre) {

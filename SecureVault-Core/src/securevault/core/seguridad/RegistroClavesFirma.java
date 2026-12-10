@@ -2,11 +2,14 @@ package securevault.core.seguridad;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
 import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.seguridad.ClavePublicaFirma;
@@ -18,9 +21,16 @@ public final class RegistroClavesFirma {
     private final ManifiestoClavesFirma manifiesto;
     private final byte[] huellaManifiesto;
     private final byte[] huellaRaiz;
+    private final AnclaClavesFirma anclaInstalada;
 
     private RegistroClavesFirma(ManifiestoClavesFirma manifiesto, byte[] huellaManifiesto, byte[] huellaRaiz) {
+        this(manifiesto, huellaManifiesto, huellaRaiz, null);
+    }
+
+    private RegistroClavesFirma(ManifiestoClavesFirma manifiesto, byte[] huellaManifiesto, byte[] huellaRaiz,
+            AnclaClavesFirma anclaInstalada) {
         this.manifiesto = manifiesto;
+        this.anclaInstalada = anclaInstalada;
         this.huellaManifiesto = huellaManifiesto;
         this.huellaRaiz = huellaRaiz;
     }
@@ -54,7 +64,9 @@ public final class RegistroClavesFirma {
         if (ancla != null) {
             ResultadoOperacion<RegistroClavesFirma> candidato = autenticar(raizFijada, sobre);
             if (candidato.esAceptado() && ancla.coincide(candidato.obtenerValor())) {
-                registro = candidato;
+                RegistroClavesFirma vigente = candidato.obtenerValor();
+                registro = ResultadoOperacion.aceptado(new RegistroClavesFirma(vigente.manifiesto,
+                        vigente.huellaManifiesto, vigente.huellaRaiz, ancla));
             }
         }
         return registro;
@@ -108,6 +120,23 @@ public final class RegistroClavesFirma {
             }
         }
         return esExclusiva;
+    }
+
+    /** Bloquea el uso de un snapshot si el administrador cambio o perdio su ancla. */
+    public boolean sigueInstalado() throws IOException {
+        return anclaInstalada != null && anclaInstalada.coincide(this);
+    }
+
+    /** Clave JWT de la instalacion y version: cambiar el manifiesto invalida todas las sesiones anteriores. */
+    public byte[] derivarClaveSesion(byte[] secretoJwt) throws IOException, GeneralSecurityException {
+        if (secretoJwt == null || secretoJwt.length < 32 || secretoJwt.length > 64 || !sigueInstalado()) {
+            throw new GeneralSecurityException("Configuracion de sesion financiera invalida");
+        }
+        Mac derivador = Mac.getInstance("HmacSHA256");
+        derivador.init(new SecretKeySpec(secretoJwt, "HmacSHA256"));
+        derivador.update("SV-JWT-MANIFEST-v1".getBytes(StandardCharsets.US_ASCII));
+        derivador.update(huellaRaiz);
+        return derivador.doFinal(huellaManifiesto);
     }
 
     public ResultadoOperacion<ClavePublicaFirma> buscarActiva(UUID usuarioAutenticado, String identificadorClave,

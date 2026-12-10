@@ -1,5 +1,6 @@
 package securevault.core.persistencia;
 
+import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import securevault.common.dominio.OrdenFirmada;
 import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.ResultadoOperacion;
@@ -21,23 +23,30 @@ import securevault.common.transport.DiagnosticoFallo;
 import securevault.core.seguridad.IdentidadSesion;
 import securevault.core.seguridad.ServicioTokenSesion;
 
-/** Autoridad de acceso por accion. Solo LOGOUT tiene un efecto funcional en este incremento. */
+/** Autoridad por accion; bloqueo de cuenta, rol vigente, revocacion y efecto bajo la misma transaccion. */
 final class ServicioAutorizacion {
     private static final Logger REGISTRO = Logger.getLogger(ServicioAutorizacion.class.getName());
     private final ConexionesMysql conexiones;
     private final ServicioTokenSesion tokens;
     private final BitacoraSeguridadJdbc bitacora;
     private final Clock reloj;
+    private final ServicioCreacionOrden creacion;
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
 
     ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
             UUID identificadorInstalacion, Clock reloj) {
+        this(conexiones, tokens, identificadorInstalacion, reloj, null);
+    }
+
+    ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
+            UUID identificadorInstalacion, Clock reloj, ServicioCreacionOrden creacion) {
         if (conexiones == null || tokens == null || reloj == null) {
             throw new IllegalArgumentException("Configuracion de autorizacion incompleta");
         }
         this.conexiones = conexiones;
         this.tokens = tokens;
         this.reloj = reloj;
+        this.creacion = creacion;
         bitacora = new BitacoraSeguridadJdbc(identificadorInstalacion);
     }
 
@@ -48,12 +57,12 @@ final class ServicioAutorizacion {
             try {
                 ResultadoOperacion<IdentidadSesion> identidad = validarSesion(solicitud);
                 try (Connection conexion = conexiones.abrir()) {
-                    codigo = confirmarTransaccion(conexion, solicitud.obtenerTransporte(), identidad);
+                    codigo = confirmarTransaccion(conexion, solicitud, identidad);
                 }
             } catch (SQLException excepcion) {
                 conexiones.notificarFallo(excepcion);
                 codigo = CodigoRespuesta.UNAVAILABLE;
-            } catch (GeneralSecurityException | RuntimeException excepcion) {
+            } catch (IOException | GeneralSecurityException | RuntimeException excepcion) {
                 notificarFallo(excepcion);
                 codigo = CodigoRespuesta.UNAVAILABLE;
             }
@@ -76,15 +85,20 @@ final class ServicioAutorizacion {
         return identidad;
     }
 
-    private CodigoRespuesta confirmarTransaccion(Connection conexion, SolicitudTransporte solicitud,
-            ResultadoOperacion<IdentidadSesion> identidad) throws SQLException, GeneralSecurityException {
+    private CodigoRespuesta confirmarTransaccion(Connection conexion, SolicitudSesion solicitud,
+            ResultadoOperacion<IdentidadSesion> identidad) throws SQLException, IOException, GeneralSecurityException {
         conexion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         conexion.setAutoCommit(false);
         CodigoRespuesta codigo;
         try {
-            codigo = procesarEnTransaccion(conexion, solicitud, identidad);
+            codigo = procesarEnTransaccion(conexion, solicitud.obtenerTransporte(), identidad,
+                    solicitud.obtenerOrdenFirmada());
+            if (codigo == CodigoRespuesta.OK && creacion != null
+                    && solicitud.obtenerTransporte().obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+                creacion.exigirRegistroVigente();
+            }
             conexion.commit();
-        } catch (SQLException | GeneralSecurityException | RuntimeException excepcion) {
+        } catch (SQLException | IOException | GeneralSecurityException | RuntimeException excepcion) {
             conexiones.revertir(conexion, excepcion);
             throw excepcion;
         }
@@ -94,12 +108,26 @@ final class ServicioAutorizacion {
     /** Resultado tentativo interno para pruebas; no concede permisos fuera de la transaccion. */
     CodigoRespuesta procesarEnTransaccion(Connection conexion, SolicitudTransporte solicitud,
             ResultadoOperacion<IdentidadSesion> identidad) throws SQLException, GeneralSecurityException {
+        CodigoRespuesta codigo;
+        try {
+            codigo = procesarEnTransaccion(conexion, solicitud, identidad,
+                    ResultadoOperacion.<OrdenFirmada>rechazado());
+        } catch (IOException excepcion) {
+            throw new GeneralSecurityException("Fallo de registro en transaccion de autorizacion", excepcion);
+        }
+        return codigo;
+    }
+
+    // Cuatro parametros: metadatos, identidad verificada, evidencia opcional y transaccion del llamador.
+    private CodigoRespuesta procesarEnTransaccion(Connection conexion, SolicitudTransporte solicitud,
+            ResultadoOperacion<IdentidadSesion> identidad, ResultadoOperacion<OrdenFirmada> evidencia)
+            throws SQLException, IOException, GeneralSecurityException {
         if (conexion.getAutoCommit() || conexion.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED) {
             throw new SQLException("Autorizacion requiere transaccion READ COMMITTED");
         }
         CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
         if (identidad.esAceptado()) {
-            codigo = evaluarSesion(conexion, solicitud, identidad.obtenerValor());
+            codigo = evaluarSesion(conexion, solicitud, identidad.obtenerValor(), evidencia);
         } else {
             bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
                     solicitud.obtenerIdentificadorSolicitud().toString(), null, null,
@@ -108,37 +136,55 @@ final class ServicioAutorizacion {
         return codigo;
     }
 
-    private CodigoRespuesta evaluarSesion(Connection conexion, SolicitudTransporte solicitud, IdentidadSesion identidad)
-            throws SQLException, GeneralSecurityException {
+    // Cuatro parametros: conserva evidencia y contexto autenticado mientras se bloquea la cuenta.
+    private CodigoRespuesta evaluarSesion(Connection conexion, SolicitudTransporte solicitud, IdentidadSesion identidad,
+            ResultadoOperacion<OrdenFirmada> evidencia) throws SQLException, IOException, GeneralSecurityException {
         ResultadoOperacion<AccesoUsuarioJdbc> usuario = AccesoUsuarioJdbc.bloquearUsuario(conexion,
                 identidad.obtenerIdentificadorUsuario());
         CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
-        String motivo = "CUENTA_NO_DISPONIBLE";
-        String rol = null;
         if (usuario.esAceptado()) {
-            rol = usuario.obtenerValor().consultarRol();
-            if (!esRolConocido(rol)) {
-                rol = null;
-                codigo = CodigoRespuesta.FORBIDDEN;
-                motivo = "ROL_NO_PERMITIDO";
-            } else if (estaRevocada(conexion, identidad.obtenerIdentificadorSesion())) {
-                motivo = "SESION_REVOCADA";
-            } else if (!tienePermiso(solicitud.obtenerAccion(), rol)) {
-                codigo = CodigoRespuesta.FORBIDDEN;
-                motivo = "ROL_NO_PERMITIDO";
-            } else if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT) {
-                registrarRevocacion(conexion, identidad);
-                codigo = CodigoRespuesta.OK;
-                motivo = "SESION_REVOCADA";
-            } else {
-                codigo = CodigoRespuesta.UNAVAILABLE;
-                motivo = "OPERACION_NO_HABILITADA";
-            }
+            codigo = evaluarCuenta(conexion, solicitud, identidad, evidencia, usuario.obtenerValor().consultarRol());
+        } else {
+            bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
+                    solicitud.obtenerIdentificadorSolicitud().toString(),
+                    identidad.obtenerIdentificadorUsuario().toString(),
+                    null, solicitud.obtenerAccion().name(), null, codigo.name(), "CUENTA_NO_DISPONIBLE", null));
         }
-        bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
-                solicitud.obtenerIdentificadorSolicitud().toString(),
-                identidad.obtenerIdentificadorUsuario().toString(),
-                rol, solicitud.obtenerAccion().name(), null, codigo.name(), motivo, null));
+        return codigo;
+    }
+
+    // Cinco parametros: el rol se obtiene de la cuenta bloqueada, nunca de la evidencia ni del token.
+    private CodigoRespuesta evaluarCuenta(Connection conexion, SolicitudTransporte solicitud, IdentidadSesion identidad,
+            ResultadoOperacion<OrdenFirmada> evidencia, String rol)
+            throws SQLException, IOException, GeneralSecurityException {
+        CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
+        String motivo = "SESION_REVOCADA";
+        boolean esEventoDelegado = false;
+        if (!esRolConocido(rol)) {
+            rol = null;
+            codigo = CodigoRespuesta.FORBIDDEN;
+            motivo = "ROL_NO_PERMITIDO";
+        } else if (estaRevocada(conexion, identidad.obtenerIdentificadorSesion())) {
+            motivo = "SESION_REVOCADA";
+        } else if (!tienePermiso(solicitud.obtenerAccion(), rol)) {
+            codigo = CodigoRespuesta.FORBIDDEN;
+            motivo = "ROL_NO_PERMITIDO";
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT) {
+            registrarRevocacion(conexion, identidad);
+            codigo = CodigoRespuesta.OK;
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.CREATE_ORDER && creacion != null) {
+            codigo = creacion.procesar(conexion, solicitud, identidad, evidencia);
+            esEventoDelegado = true;
+        } else {
+            codigo = CodigoRespuesta.UNAVAILABLE;
+            motivo = "OPERACION_NO_HABILITADA";
+        }
+        if (!esEventoDelegado) {
+            bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
+                    solicitud.obtenerIdentificadorSolicitud().toString(),
+                    identidad.obtenerIdentificadorUsuario().toString(),
+                    rol, solicitud.obtenerAccion().name(), null, codigo.name(), motivo, null));
+        }
         return codigo;
     }
 

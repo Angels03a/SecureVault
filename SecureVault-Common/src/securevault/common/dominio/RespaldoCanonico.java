@@ -69,8 +69,20 @@ public final class RespaldoCanonico {
         return coincide;
     }
 
-    String obtenerIdentificador() {
+    public String obtenerIdentificador() {
         return identificadorRespaldo;
+    }
+
+    public String obtenerMime() {
+        return mime;
+    }
+
+    public String obtenerNombreArchivo() {
+        return nombreArchivo;
+    }
+
+    public byte[] obtenerHashContenido() {
+        return hashContenido.clone();
     }
 
     /** Comprueba los bytes que se conservaran, no un hash declarado por el cliente. */

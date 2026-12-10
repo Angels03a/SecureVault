@@ -94,7 +94,12 @@ public final class CoreMain {
             }
         };
         ServidorAcotado servidor = new ServidorAcotado(transporte, admision, procesador);
-        REGISTRO.info("Registro de nonces persistente; operaciones de negocio deshabilitadas");
+        REGISTRO.info("Registro de nonces persistente");
+        if (acceso.esAceptado() && acceso.obtenerValor().estaHabilitadaCreacion()) {
+            REGISTRO.info("Creacion de ordenes habilitada; consultas y decisiones deshabilitadas");
+        } else {
+            REGISTRO.info("Operaciones de negocio deshabilitadas");
+        }
         if (acceso.esAceptado()) {
             REGISTRO.info("Autenticacion humana habilitada");
         } else {

@@ -9,7 +9,8 @@ public enum CampoCifrado {
     ORDEN_CANONICA("ordenes", "orden_canonica_cifrada"),
     DECISION_CANONICA("ordenes", "decision_canonica_cifrada"),
     NOMBRE_RESPALDO("respaldos", "nombre_cifrado"),
-    CONTENIDO_RESPALDO("respaldos", "contenido_cifrado");
+    CONTENIDO_RESPALDO("respaldos", "contenido_cifrado"),
+    VINCULO_IDEMPOTENCIA("idempotencia_financiera", "vinculo_cifrado");
 
     private final String tabla;
     private final String columna;
