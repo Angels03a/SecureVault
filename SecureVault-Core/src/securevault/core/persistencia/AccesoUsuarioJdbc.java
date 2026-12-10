@@ -384,22 +384,45 @@ final class AccesoUsuarioJdbc {
         return registrado;
     }
 
+    /** Comparte la cuota global de MFA; invocar con la cuenta bloqueada. */
+    boolean registrarFalloMfaDecision(long instante) throws SQLException {
+        ControlIntentosAcceso control = consultarControl(instante);
+        boolean registrado = control.admiteMfa(instante);
+        if (registrado) {
+            guardarControl(control.registrarFalloMfa());
+        }
+        return registrado;
+    }
+
     /**
      * Solo recibe un intervalo validado por VerificadorTotp, no un valor del cliente.
      * Consumo tentativo: el llamador registra bitacora y confirma juntos, o revierte ambos cambios.
      */
     boolean completarVerificacion(String identificador, long intervaloValidado, long instante) throws SQLException {
         boolean completada = false;
-        long intervaloActual = instante / VerificadorTotp.SEGUNDOS_INTERVALO;
-        boolean esIntervaloVigente = instante >= 0 && intervaloValidado >= Math.max(0, intervaloActual - 1)
-                && intervaloValidado <= intervaloActual + 1;
-        if (esIntervaloVigente && consultarVerificacion(identificador, instante).esAceptado()) {
-            completada = avanzarIntervalo(intervaloValidado);
+        if (esIntervaloVigente(intervaloValidado, instante)
+                && consultarVerificacion(identificador, instante).esAceptado()) {
+            completada = consumirIntervaloTotp(intervaloValidado, instante);
             if (completada) {
                 marcarCompletada(identificador, instante);
             }
         }
         return completada;
+    }
+
+    /** El mismo contador protege login y decision; el llamador conserva la transaccion. */
+    boolean consumirIntervaloTotp(long intervaloValidado, long instante) throws SQLException {
+        boolean actualizado = false;
+        if (esIntervaloVigente(intervaloValidado, instante) && consultarControl(instante).admiteMfa(instante)) {
+            actualizado = avanzarIntervalo(intervaloValidado);
+        }
+        return actualizado;
+    }
+
+    private static boolean esIntervaloVigente(long intervaloValidado, long instante) {
+        long intervaloActual = instante / VerificadorTotp.SEGUNDOS_INTERVALO;
+        return instante >= 0 && intervaloValidado >= Math.max(0, intervaloActual - 1)
+                && intervaloValidado <= intervaloActual + 1;
     }
 
     private boolean avanzarIntervalo(long intervaloValidado) throws SQLException {

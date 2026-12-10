@@ -1,7 +1,6 @@
 package securevault.core.persistencia;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -38,13 +37,13 @@ final class RepositorioOrdenesJdbc {
             + "THEN contenido_cifrado ELSE NULL END AS contenido_cifrado,hash_contenido FROM respaldos "
             + "WHERE orden_id=? ORDER BY posicion LIMIT 4";
     private static final String UUID_CANONICO = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-    private final CifradoReposo cifrado;
+    private final CifradoEvidenciaFinanciera cifrado;
 
     RepositorioOrdenesJdbc(CifradoReposo cifrado) {
         if (cifrado == null) {
             throw new IllegalArgumentException("Cifrado de ordenes requerido");
         }
-        this.cifrado = cifrado;
+        this.cifrado = new CifradoEvidenciaFinanciera(cifrado);
     }
 
     /** Solo identificadores candidatos; el servicio autoriza su lista y verifica evidencia en cada detalle. */
@@ -74,6 +73,18 @@ final class RepositorioOrdenesJdbc {
     /** El llamador debe haber autorizado al supervisor; la lectura no acredita la firma RSA ni concede permiso. */
     ResultadoOperacion<OrdenFirmada> recuperarPendiente(Connection conexion, UUID supervisor, UUID identificador)
             throws SQLException, IOException, GeneralSecurityException {
+        return recuperarOrden(conexion, supervisor, identificador, true);
+    }
+
+    /** Solo para revalidar una intencion de resolucion ya confirmada; no habilita consultas generales. */
+    ResultadoOperacion<OrdenFirmada> recuperarResuelta(Connection conexion, UUID supervisor, UUID identificador)
+            throws SQLException, IOException, GeneralSecurityException {
+        return recuperarOrden(conexion, supervisor, identificador, false);
+    }
+
+    // Cuatro parametros: transaccion, supervisor, orden y restriccion de estado, sin duplicar lectura de evidencia.
+    private ResultadoOperacion<OrdenFirmada> recuperarOrden(Connection conexion, UUID supervisor,
+            UUID identificador, boolean esPendiente) throws SQLException, IOException, GeneralSecurityException {
         exigirTransaccion(conexion);
         ResultadoOperacion<OrdenFirmada> lectura = ResultadoOperacion.rechazado();
         if (supervisor != null && identificador != null) {
@@ -81,10 +92,11 @@ final class RepositorioOrdenesJdbc {
                     "SELECT id,operador_id,llave_operador,hash_orden,firma_operador,monto_cifrado,beneficiario_cifrado,"
                     + "descripcion_cifrada,CASE WHEN OCTET_LENGTH(orden_canonica_cifrada)<=? "
                     + "THEN orden_canonica_cifrada ELSE NULL END AS orden_canonica_cifrada FROM ordenes "
-                    + "WHERE id=? AND estado='PENDIENTE' AND operador_id<>? FOR UPDATE")) {
+                    + "WHERE id=? AND operador_id<>? AND (estado='PENDIENTE')=? FOR UPDATE")) {
                 consulta.setInt(1, MAX_BYTES_CANONICA_CIFRADA);
                 consulta.setString(2, identificador.toString());
                 consulta.setString(3, supervisor.toString());
+                consulta.setBoolean(4, esPendiente);
                 try (ResultSet filas = consulta.executeQuery()) {
                     if (filas.next()) {
                         lectura = recuperarEvidencia(conexion, filas, identificador);
@@ -113,7 +125,7 @@ final class RepositorioOrdenesJdbc {
             OrdenFirmada firmada = candidata.obtenerValor();
             try {
                 comprobarMetadatos(fila, firmada);
-                comprobarCifrado(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos(),
+                cifrado.comprobarCifrado(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos(),
                         fila.getBytes("orden_canonica_cifrada"));
                 comprobarRegistroCreacion(conexion, firmada);
                 lectura = ResultadoOperacion.aceptado(firmada);
@@ -175,7 +187,7 @@ final class RepositorioOrdenesJdbc {
             throw new GeneralSecurityException("Cantidad o posicion de respaldo almacenado invalida");
         }
         UUID identificador = interpretarIdentificador(fila.getString("id"));
-        byte[] contenido = descifrarCampo(CampoCifrado.CONTENIDO_RESPALDO, identificador,
+        byte[] contenido = cifrado.descifrarCampo(CampoCifrado.CONTENIDO_RESPALDO, identificador,
                 fila.getBytes("contenido_cifrado"));
         // La coleccion toma posesion antes de cualquier validacion posterior, incluso si falla.
         respaldos.contenidos.add(contenido);
@@ -217,7 +229,7 @@ final class RepositorioOrdenesJdbc {
     }
 
     private String descifrarTexto(CampoCifrado campo, UUID fila, byte[] sobre) throws GeneralSecurityException {
-        byte[] claro = descifrarCampo(campo, fila, sobre);
+        byte[] claro = cifrado.descifrarCampo(campo, fila, sobre);
         String texto;
         try {
             ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(claro);
@@ -234,14 +246,6 @@ final class RepositorioOrdenesJdbc {
             Arrays.fill(claro, (byte) 0);
         }
         return texto;
-    }
-
-    private byte[] descifrarCampo(CampoCifrado campo, UUID fila, byte[] sobre) throws GeneralSecurityException {
-        ResultadoOperacion<byte[]> lectura = cifrado.descifrar(campo, fila, sobre);
-        if (!lectura.esAceptado()) {
-            throw new GeneralSecurityException("Campo almacenado no autenticado");
-        }
-        return lectura.obtenerValor();
     }
 
     /** Propiedad exclusiva durante la reconstruccion; OrdenFirmada toma copias antes del cierre. */
@@ -293,8 +297,9 @@ final class RepositorioOrdenesJdbc {
             if (digestAlmacenado == null || digestAlmacenado.length != 32) {
                 throw new GeneralSecurityException("Digest de idempotencia almacenado invalido");
             }
-            comprobarCifrado(CampoCifrado.VINCULO_IDEMPOTENCIA, solicitud,
-                    construirVinculo(firmada.obtenerOrden().obtenerIdentificadorOperador(), solicitud,
+            cifrado.comprobarCifrado(CampoCifrado.VINCULO_IDEMPOTENCIA, solicitud,
+                    CifradoEvidenciaFinanciera.construirVinculo(AccionProtocolo.CREATE_ORDER,
+                    firmada.obtenerOrden().obtenerIdentificadorOperador(), solicitud,
                             filas.getString("orden_id"), digestAlmacenado), filas.getBytes("vinculo_cifrado"));
             if (MessageDigest.isEqual(digestAlmacenado, digestRecibido)) {
                 if (!firmada.obtenerOrden().obtenerIdentificadorOrden().equals(filas.getString("orden_id"))) {
@@ -369,7 +374,8 @@ final class RepositorioOrdenesJdbc {
         insercion.setBytes(3, cifrarTexto(CampoCifrado.MONTO, identificador, orden.obtenerMontoCanonico()));
         insercion.setBytes(4, cifrarTexto(CampoCifrado.BENEFICIARIO, identificador, orden.obtenerBeneficiario()));
         insercion.setBytes(5, cifrarTexto(CampoCifrado.DESCRIPCION, identificador, orden.obtenerDescripcion()));
-        insercion.setBytes(6, cifrarCampo(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos()));
+        insercion.setBytes(6, cifrado.cifrarCampo(CampoCifrado.ORDEN_CANONICA, identificador,
+                    orden.obtenerBytesCanonicos()));
     }
 
     private void insertarRespaldos(Connection conexion, OrdenFirmada firmada)
@@ -395,7 +401,7 @@ final class RepositorioOrdenesJdbc {
         insercion.setBytes(4, cifrarTexto(CampoCifrado.NOMBRE_RESPALDO, identificador,
                 respaldo.obtenerNombreArchivo()));
         insercion.setString(5, respaldo.obtenerMime());
-        insercion.setBytes(6, cifrarCampo(CampoCifrado.CONTENIDO_RESPALDO, identificador,
+        insercion.setBytes(6, cifrado.cifrarCampo(CampoCifrado.CONTENIDO_RESPALDO, identificador,
                 obtenerContenido(firmada, posicion)));
         insercion.setBytes(7, respaldo.obtenerHashContenido());
         exigirUnaFila(insercion.executeUpdate());
@@ -413,27 +419,14 @@ final class RepositorioOrdenesJdbc {
             insercion.setString(3, solicitud.toString());
             insercion.setString(4, orden.obtenerIdentificadorOrden());
             insercion.setBytes(5, digest);
-            insercion.setBytes(6, cifrarCampo(CampoCifrado.VINCULO_IDEMPOTENCIA, solicitud,
-                    construirVinculo(orden.obtenerIdentificadorOperador(), solicitud,
+            insercion.setBytes(6, cifrado.cifrarCampo(CampoCifrado.VINCULO_IDEMPOTENCIA, solicitud,
+                    CifradoEvidenciaFinanciera.construirVinculo(AccionProtocolo.CREATE_ORDER,
+                    orden.obtenerIdentificadorOperador(), solicitud,
                             orden.obtenerIdentificadorOrden(), digest)));
             exigirUnaFila(insercion.executeUpdate());
         } finally {
             Arrays.fill(digest, (byte) 0);
         }
-    }
-
-    // Cuatro campos independientes del vinculo autenticado; todos tienen longitud fija.
-    private static byte[] construirVinculo(String actor, UUID solicitud, String orden, byte[] digest)
-            throws GeneralSecurityException {
-        if (actor == null || !actor.matches(UUID_CANONICO) || orden == null || !orden.matches(UUID_CANONICO)
-                || solicitud == null || digest == null || digest.length != 32) {
-            throw new GeneralSecurityException("Vinculo de idempotencia invalido");
-        }
-        byte[] etiqueta = "SV-IDEMPOTENCY-CREATE-RECORD-v1".getBytes(StandardCharsets.US_ASCII);
-        return ByteBuffer.allocate(etiqueta.length + 3 * 36 + 32).put(etiqueta)
-                .put(actor.getBytes(StandardCharsets.US_ASCII))
-                .put(solicitud.toString().getBytes(StandardCharsets.US_ASCII))
-                .put(orden.getBytes(StandardCharsets.US_ASCII)).put(digest).array();
     }
 
     private void comprobarOrden(Connection conexion, OrdenFirmada firmada)
@@ -475,13 +468,13 @@ final class RepositorioOrdenesJdbc {
     private void comprobarCamposCifrados(ResultSet filas, OrdenCanonica orden)
             throws SQLException, IOException, GeneralSecurityException {
         UUID identificador = UUID.fromString(orden.obtenerIdentificadorOrden());
-        comprobarCifrado(CampoCifrado.MONTO, identificador,
+        cifrado.comprobarCifrado(CampoCifrado.MONTO, identificador,
                 orden.obtenerMontoCanonico().getBytes(StandardCharsets.UTF_8), filas.getBytes("monto_cifrado"));
-        comprobarCifrado(CampoCifrado.BENEFICIARIO, identificador,
+        cifrado.comprobarCifrado(CampoCifrado.BENEFICIARIO, identificador,
                 orden.obtenerBeneficiario().getBytes(StandardCharsets.UTF_8), filas.getBytes("beneficiario_cifrado"));
-        comprobarCifrado(CampoCifrado.DESCRIPCION, identificador,
+        cifrado.comprobarCifrado(CampoCifrado.DESCRIPCION, identificador,
                 orden.obtenerDescripcion().getBytes(StandardCharsets.UTF_8), filas.getBytes("descripcion_cifrada"));
-        comprobarCifrado(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos(),
+        cifrado.comprobarCifrado(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos(),
                 filas.getBytes("orden_canonica_cifrada"));
     }
 
@@ -516,45 +509,14 @@ final class RepositorioOrdenesJdbc {
             throw new GeneralSecurityException("Descriptor de respaldo almacenado no coincide");
         }
         UUID identificador = UUID.fromString(respaldo.obtenerIdentificador());
-        comprobarCifrado(CampoCifrado.NOMBRE_RESPALDO, identificador,
+        cifrado.comprobarCifrado(CampoCifrado.NOMBRE_RESPALDO, identificador,
                 respaldo.obtenerNombreArchivo().getBytes(StandardCharsets.UTF_8), filas.getBytes("nombre_cifrado"));
-        comprobarCifrado(CampoCifrado.CONTENIDO_RESPALDO, identificador, obtenerContenido(firmada, posicion),
+        cifrado.comprobarCifrado(CampoCifrado.CONTENIDO_RESPALDO, identificador, obtenerContenido(firmada, posicion),
                 filas.getBytes("contenido_cifrado"));
     }
 
     private byte[] cifrarTexto(CampoCifrado campo, UUID fila, String texto) throws GeneralSecurityException {
-        return cifrarCampo(campo, fila, texto.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private byte[] cifrarCampo(CampoCifrado campo, UUID fila, byte[] claro) throws GeneralSecurityException {
-        byte[] contenidoCifrado;
-        try {
-            ResultadoOperacion<byte[]> resultado = cifrado.cifrar(campo, fila, claro);
-            if (!resultado.esAceptado()) {
-                throw new GeneralSecurityException("Cifrado de orden no confirmado: " + resultado.obtenerEstado());
-            }
-            contenidoCifrado = resultado.obtenerValor();
-        } finally {
-            Arrays.fill(claro, (byte) 0);
-        }
-        return contenidoCifrado;
-    }
-
-    // Cuatro parametros: contexto AAD (campo y fila), evidencia esperada y sobre almacenado.
-    private void comprobarCifrado(CampoCifrado campo, UUID fila, byte[] esperado, byte[] sobre)
-            throws GeneralSecurityException {
-        try {
-            byte[] claro = descifrarCampo(campo, fila, sobre);
-            try {
-                if (!MessageDigest.isEqual(esperado, claro)) {
-                    throw new GeneralSecurityException("Campo almacenado no coincide con la evidencia");
-                }
-            } finally {
-                Arrays.fill(claro, (byte) 0);
-            }
-        } finally {
-            Arrays.fill(esperado, (byte) 0);
-        }
+        return cifrado.cifrarCampo(campo, fila, texto.getBytes(StandardCharsets.UTF_8));
     }
 
     private static byte[] obtenerFirma(OrdenFirmada firmada) throws GeneralSecurityException {

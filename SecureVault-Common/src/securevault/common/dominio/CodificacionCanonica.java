@@ -1,5 +1,8 @@
 package securevault.common.dominio;
 
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -45,4 +48,9 @@ final class CodificacionCanonica {
         return identificador != null
                 && identificador.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     }
+    static void actualizarBloque(MessageDigest calculador, byte[] contenido) {
+        calculador.update(ByteBuffer.allocate(Integer.BYTES).putInt(contenido.length).array());
+        calculador.update(contenido);
+    }
+
 }

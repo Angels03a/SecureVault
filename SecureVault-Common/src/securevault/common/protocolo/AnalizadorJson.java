@@ -5,6 +5,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import securevault.common.dominio.EstadoFirmaConsultada;
+import securevault.common.dominio.DecisionCanonica;
+import securevault.common.dominio.DecisionFirmada;
 import securevault.common.dominio.OrdenCanonica;
 import java.util.Arrays;
 import securevault.common.dominio.OrdenFirmada;
@@ -43,6 +45,12 @@ final class AnalizadorJson {
     private CargaOrdenJson cargaOrden;
     private int inicioPayload;
     private boolean esLecturaConsulta;
+    private boolean esLecturaDecision;
+    private UUID ordenDecision;
+    private byte[] hashDecision;
+    private DecisionCanonica.Decision decision;
+    private byte[] canonicaDecision;
+    private byte[] firmaDecision;
     private String cursorConsulta;
     private UUID ordenConsulta;
     private UUID respaldoConsulta;
@@ -69,11 +77,117 @@ final class AnalizadorJson {
                 && accion != null && tienePayload && tieneToken == accion.requiereToken()) {
             if (accion.esConsultaOrden()) {
                 solicitud = interpretarConsulta();
+            } else if (accion.esDecisionOrden()) {
+                solicitud = interpretarDecision();
             } else {
                 solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion));
             }
         }
         return solicitud;
+    }
+
+    private ResultadoOperacion<SolicitudTransporte> interpretarDecision() {
+        posicion = inicioPayload;
+        esLecturaDecision = true;
+        ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
+        try {
+            leerObjeto(2);
+            ResultadoOperacion<SolicitudDecision> contexto = ResultadoOperacion.rechazado();
+            if (esValido && accion == AccionProtocolo.DECISION_CHALLENGE) {
+                contexto = SolicitudDecision.crearDesafio(ordenDecision, hashDecision, decision);
+            } else if (esValido && esCodigoDecisionValido()) {
+                contexto = construirResolucion();
+            }
+            if (contexto.esAceptado()) {
+                solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion,
+                        null, contexto.obtenerValor()));
+            }
+        } finally {
+            limpiarEvidenciaDecision();
+            if (!esLecturaSesion || !solicitud.esAceptado()) {
+                limpiarCredenciales();
+            }
+        }
+        return solicitud;
+    }
+
+    private ResultadoOperacion<SolicitudDecision> construirResolucion() {
+        ResultadoOperacion<SolicitudDecision> solicitud = ResultadoOperacion.rechazado();
+        ResultadoOperacion<DecisionCanonica> canonica = DecisionCanonica.interpretar(canonicaDecision);
+        if (canonica.esAceptado()) {
+            ResultadoOperacion<DecisionFirmada> evidencia = DecisionFirmada.crear(canonica.obtenerValor(),
+                    firmaDecision);
+            if (evidencia.esAceptado()) {
+                solicitud = SolicitudDecision.crearResolucion(evidencia.obtenerValor());
+            }
+        }
+        return solicitud;
+    }
+
+    private boolean esCodigoDecisionValido() {
+        boolean valido = codigoTotp != null && codigoTotp.length == 6;
+        if (valido) {
+            for (char digito : codigoTotp) {
+                valido = valido && digito >= '0' && digito <= '9';
+            }
+        }
+        return valido;
+    }
+
+    private void limpiarEvidenciaDecision() {
+        if (hashDecision != null) {
+            Arrays.fill(hashDecision, (byte) 0);
+        }
+        if (canonicaDecision != null) {
+            Arrays.fill(canonicaDecision, (byte) 0);
+        }
+        if (firmaDecision != null) {
+            Arrays.fill(firmaDecision, (byte) 0);
+        }
+    }
+
+    private void leerCampoDecision(String nombre) {
+        if (accion == AccionProtocolo.DECISION_CHALLENGE) {
+            leerCampoDesafio(nombre);
+        } else {
+            switch (nombre) {
+                case "decisionCanonical":
+                    canonicaDecision = leerBase64(DecisionCanonica.MAX_BYTES_CANONICOS);
+                    break;
+                case "signature":
+                    firmaDecision = leerBase64(CargaOrdenJson.MAX_BYTES_FIRMA);
+                    break;
+                case "totp":
+                    codigoTotp = leerCadenaEnArreglo(6);
+                    break;
+                default:
+                    esValido = false;
+                    break;
+            }
+        }
+    }
+
+    private void leerCampoDesafio(String nombre) {
+        switch (nombre) {
+            case "orderId":
+                ordenDecision = leerUuid();
+                break;
+            case "orderHash":
+                hashDecision = leerBase64(32);
+                break;
+            case "decision":
+                String texto = leerCadena(10);
+                for (DecisionCanonica.Decision candidata : DecisionCanonica.Decision.values()) {
+                    if (candidata.name().equals(texto)) {
+                        decision = candidata;
+                    }
+                }
+                esValido = esValido && decision != null;
+                break;
+            default:
+                esValido = false;
+                break;
+        }
     }
 
     private ResultadoOperacion<SolicitudTransporte> interpretarConsulta() {
@@ -158,13 +272,16 @@ final class AnalizadorJson {
             ResultadoOperacion<SolicitudTransporte> transporte = interpretarSolicitud();
             if (transporte.esAceptado() && accion.requiereToken()
                     && (accion != AccionProtocolo.LOGOUT || !tieneCamposPayload)) {
-                solicitud = ResultadoOperacion.aceptado(new SolicitudSesion(transporte.obtenerValor(), tokenSesion));
+                solicitud = ResultadoOperacion.aceptado(new SolicitudSesion(transporte.obtenerValor(),
+                        tokenSesion, null, codigoTotp));
                 tokenSesion = null;
+                codigoTotp = null;
             }
         } finally {
             if (tokenSesion != null) {
                 Arrays.fill(tokenSesion, '\0');
             }
+            limpiarCredenciales();
         }
         return solicitud;
     }
@@ -416,6 +533,8 @@ final class AnalizadorJson {
             }
         } else if (profundidad == 1) {
             leerCampoRaiz(nombre);
+        } else if (esLecturaDecision) {
+            leerCampoDecision(nombre);
         } else if (esLecturaConsulta) {
             leerCampoConsulta(nombre);
         } else if (esLecturaAcceso && profundidad == 2) {

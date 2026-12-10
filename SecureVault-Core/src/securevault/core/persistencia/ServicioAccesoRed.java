@@ -88,8 +88,11 @@ public final class ServicioAccesoRed {
         RepositorioOrdenesJdbc ordenes = new RepositorioOrdenesJdbc(cifrado);
         ServicioCreacionOrden creacion = new ServicioCreacionOrden(ordenes, registro, instalacion, reloj);
         ServicioConsultaOrden consultas = new ServicioConsultaOrden(ordenes, registro, instalacion, reloj);
+        ServicioResolucionOrden resoluciones = new ServicioResolucionOrden(ordenes, cifrado, registro,
+                instalacion, reloj);
         return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens,
-                new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion, consultas), registro);
+                new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion, consultas, resoluciones),
+                registro);
     }
 
     private static void verificarEsquemaFinanciero(ConexionesMysql conexiones) throws SQLException {
@@ -98,6 +101,17 @@ public final class ServicioAccesoRed {
                 + "FROM idempotencia_financiera WHERE 1=0"); ResultSet filas = consulta.executeQuery()) {
             if (filas.next()) {
                 throw new SQLException("Comprobacion de esquema financiero invalida");
+            }
+            verificarEsquemaResolucion(conexion);
+        }
+    }
+
+    private static void verificarEsquemaResolucion(Connection conexion) throws SQLException {
+        try (PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT d.id,r.orden_id FROM desafios_decision d CROSS JOIN resoluciones_orden r WHERE 1=0");
+                ResultSet filas = consulta.executeQuery()) {
+            if (filas.next()) {
+                throw new SQLException("Comprobacion de esquema de resolucion invalida");
             }
         }
     }
@@ -191,12 +205,15 @@ public final class ServicioAccesoRed {
         byte[] respuesta = transporte.crearRespuestaNoDisponible();
         if (!codigo.esExitoso()) {
             respuesta = transporte.crearRespuestaRechazo(codigo);
-        } else if (transporte.obtenerAccion().esConsultaOrden()) {
-            ResultadoOperacion<byte[]> consulta = resultado.transferirConsulta();
+        } else if (transporte.obtenerAccion().esConsultaOrden()
+                || transporte.obtenerAccion() == AccionProtocolo.DECISION_CHALLENGE) {
+            ResultadoOperacion<byte[]> consulta = resultado.transferirRespuesta();
             if (!consulta.esAceptado()) {
-                throw new IllegalStateException("Consulta confirmada sin respuesta");
+                throw new IllegalStateException("Operacion confirmada sin respuesta");
             }
             respuesta = consulta.obtenerValor();
+        } else if (transporte.obtenerAccion() == AccionProtocolo.RESOLVE_ORDER) {
+            respuesta = RespuestaTransporte.crearResolucionConfirmada(transporte);
         } else if (transporte.obtenerAccion() == AccionProtocolo.LOGOUT) {
             respuesta = RespuestaTransporte.crearCierreSesion(transporte);
         } else if (transporte.obtenerAccion() == AccionProtocolo.CREATE_ORDER

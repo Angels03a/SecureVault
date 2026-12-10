@@ -13,25 +13,25 @@ import securevault.common.protocolo.ResultadoOperacion;
 
 public final class PruebasResultadoAutorizacion {
     @Test
-    public void transferirConsulta_antesDeConfirmar_noEntregaBytes() {
+    public void transferirRespuesta_antesDeConfirmar_noEntregaBytes() {
         byte[] cuerpo = {1, 2, 3};
         try (ResultadoAutorizacion resultado = new ResultadoAutorizacion(cuerpo)) {
-            assertFalse(resultado.transferirConsulta().esAceptado());
+            assertFalse(resultado.transferirRespuesta().esAceptado());
             assertArrayEquals(new byte[] {1, 2, 3}, cuerpo);
         }
         assertArrayEquals(new byte[3], cuerpo);
     }
 
     @Test
-    public void transferirConsulta_confirmada_transfiereUnaSolaVez() {
+    public void transferirRespuesta_confirmada_transfiereUnaSolaVez() {
         byte[] cuerpo = {1, 2, 3};
         byte[] transferido;
         try (ResultadoAutorizacion resultado = new ResultadoAutorizacion(cuerpo)) {
             resultado.marcarConfirmado();
-            ResultadoOperacion<byte[]> lectura = resultado.transferirConsulta();
+            ResultadoOperacion<byte[]> lectura = resultado.transferirRespuesta();
             assertTrue(lectura.esAceptado());
             transferido = lectura.obtenerValor();
-            assertFalse(resultado.transferirConsulta().esAceptado());
+            assertFalse(resultado.transferirRespuesta().esAceptado());
         }
         try {
             assertArrayEquals(new byte[] {1, 2, 3}, transferido);
@@ -48,16 +48,16 @@ public final class PruebasResultadoAutorizacion {
             ResultadoOperacion<byte[]> digest = resultado.calcularDigestConsulta();
             assertTrue(digest.esAceptado());
             assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(cuerpo), digest.obtenerValor());
-            assertFalse(resultado.transferirConsulta().esAceptado());
+            assertFalse(resultado.transferirRespuesta().esAceptado());
         }
     }
 
     @Test
-    public void transferirConsulta_rechazoConfirmado_noPoseePayload() throws NoSuchAlgorithmException {
+    public void transferirRespuesta_rechazoConfirmado_noPoseePayload() throws NoSuchAlgorithmException {
         try (ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.FORBIDDEN)) {
             resultado.marcarConfirmado();
             assertEquals(CodigoRespuesta.FORBIDDEN, resultado.obtenerCodigo());
-            assertFalse(resultado.transferirConsulta().esAceptado());
+            assertFalse(resultado.transferirRespuesta().esAceptado());
             assertFalse(resultado.calcularDigestConsulta().esAceptado());
         }
     }

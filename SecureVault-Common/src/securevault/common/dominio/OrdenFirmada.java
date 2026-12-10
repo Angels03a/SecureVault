@@ -1,7 +1,6 @@
 package securevault.common.dominio;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -134,10 +133,11 @@ public final class OrdenFirmada implements AutoCloseable {
             byte[] bytesCanonicos = orden.obtenerBytesCanonicos();
             try {
                 MessageDigest calculador = MessageDigest.getInstance("SHA-256");
-                actualizarBloque(calculador, ETIQUETA_INTENCION.getBytes(StandardCharsets.US_ASCII));
-                actualizarBloque(calculador, ACCION_CREACION.getBytes(StandardCharsets.US_ASCII));
-                actualizarBloque(calculador, bytesCanonicos);
-                actualizarBloque(calculador, firma);
+                CodificacionCanonica.actualizarBloque(calculador,
+                        ETIQUETA_INTENCION.getBytes(StandardCharsets.US_ASCII));
+                CodificacionCanonica.actualizarBloque(calculador, ACCION_CREACION.getBytes(StandardCharsets.US_ASCII));
+                CodificacionCanonica.actualizarBloque(calculador, bytesCanonicos);
+                CodificacionCanonica.actualizarBloque(calculador, firma);
                 calculador.update(orden.obtenerHashRespaldos());
                 digestIntencion = ResultadoOperacion.aceptado(calculador.digest());
             } finally {
@@ -145,11 +145,6 @@ public final class OrdenFirmada implements AutoCloseable {
             }
         }
         return digestIntencion;
-    }
-
-    private static void actualizarBloque(MessageDigest calculador, byte[] contenido) {
-        calculador.update(ByteBuffer.allocate(Integer.BYTES).putInt(contenido.length).array());
-        calculador.update(contenido);
     }
 
     private static void limpiarRespaldos(List<byte[]> respaldos) {

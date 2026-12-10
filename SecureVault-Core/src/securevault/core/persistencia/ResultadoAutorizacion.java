@@ -7,10 +7,10 @@ import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoOperacion;
 
-/** Resultado interno y propietario exclusivo de una respuesta de consulta, aun no necesariamente confirmada. */
+/** Resultado interno y propietario exclusivo de una respuesta autorizada, aun no necesariamente confirmada. */
 final class ResultadoAutorizacion implements AutoCloseable {
     private final CodigoRespuesta codigo;
-    private byte[] respuestaConsulta;
+    private byte[] respuestaPayload;
     private boolean esConfirmado;
 
     ResultadoAutorizacion(CodigoRespuesta codigo) {
@@ -21,16 +21,16 @@ final class ResultadoAutorizacion implements AutoCloseable {
     }
 
     /** El llamador cede la propiedad del arreglo. No implica commit. */
-    ResultadoAutorizacion(byte[] respuestaConsulta) {
-        if (respuestaConsulta == null || respuestaConsulta.length == 0
-                || respuestaConsulta.length > LimitesProtocolo.MAX_BYTES_RESPUESTA_RESPALDO) {
-            if (respuestaConsulta != null) {
-                Arrays.fill(respuestaConsulta, (byte) 0);
+    ResultadoAutorizacion(byte[] respuestaPayload) {
+        if (respuestaPayload == null || respuestaPayload.length == 0
+                || respuestaPayload.length > LimitesProtocolo.MAX_BYTES_RESPUESTA_RESPALDO) {
+            if (respuestaPayload != null) {
+                Arrays.fill(respuestaPayload, (byte) 0);
             }
-            throw new IllegalArgumentException("Respuesta de consulta fuera del limite");
+            throw new IllegalArgumentException("Respuesta autorizada fuera del limite");
         }
         codigo = CodigoRespuesta.OK;
-        this.respuestaConsulta = respuestaConsulta;
+        this.respuestaPayload = respuestaPayload;
     }
 
     CodigoRespuesta obtenerCodigo() {
@@ -39,8 +39,8 @@ final class ResultadoAutorizacion implements AutoCloseable {
 
     ResultadoOperacion<byte[]> calcularDigestConsulta() throws NoSuchAlgorithmException {
         ResultadoOperacion<byte[]> digest = ResultadoOperacion.rechazado();
-        if (respuestaConsulta != null) {
-            digest = ResultadoOperacion.aceptado(MessageDigest.getInstance("SHA-256").digest(respuestaConsulta));
+        if (respuestaPayload != null) {
+            digest = ResultadoOperacion.aceptado(MessageDigest.getInstance("SHA-256").digest(respuestaPayload));
         }
         return digest;
     }
@@ -51,11 +51,11 @@ final class ResultadoAutorizacion implements AutoCloseable {
     }
 
     /** El resultado tentativo no permite transferir bytes. El consumidor debe limpiar el arreglo. */
-    ResultadoOperacion<byte[]> transferirConsulta() {
+    ResultadoOperacion<byte[]> transferirRespuesta() {
         byte[] contenido = null;
         if (esConfirmado) {
-            contenido = respuestaConsulta;
-            respuestaConsulta = null;
+            contenido = respuestaPayload;
+            respuestaPayload = null;
         }
         return ResultadoOperacion.desdeTransferencia(contenido);
     }
@@ -63,9 +63,9 @@ final class ResultadoAutorizacion implements AutoCloseable {
     @Override
     public void close() {
         esConfirmado = false;
-        if (respuestaConsulta != null) {
-            Arrays.fill(respuestaConsulta, (byte) 0);
-            respuestaConsulta = null;
+        if (respuestaPayload != null) {
+            Arrays.fill(respuestaPayload, (byte) 0);
+            respuestaPayload = null;
         }
     }
 }

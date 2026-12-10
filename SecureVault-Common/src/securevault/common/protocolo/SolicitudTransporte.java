@@ -9,12 +9,19 @@ public final class SolicitudTransporte {
     private final UUID identificadorSolicitud;
     private final AccionProtocolo accion;
     private final ConsultaOrden consultaOrden;
+    private final SolicitudDecision solicitudDecision;
 
     SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion) {
         this(identificadorSolicitud, accion, null);
     }
 
     SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion, ConsultaOrden consultaOrden) {
+        this(identificadorSolicitud, accion, consultaOrden, null);
+    }
+
+    SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion, ConsultaOrden consultaOrden,
+            SolicitudDecision solicitudDecision) {
+        this.solicitudDecision = solicitudDecision;
         this.identificadorSolicitud = identificadorSolicitud;
         this.accion = accion;
         this.consultaOrden = consultaOrden;
@@ -54,12 +61,26 @@ public final class SolicitudTransporte {
         return consulta;
     }
 
+    public ResultadoOperacion<SolicitudDecision> obtenerSolicitudDecision() {
+        return ResultadoOperacion.desdeTransferencia(solicitudDecision);
+    }
+
     /** Correlaciona metadatos y recurso tipado antes de despachar al servicio de autorizacion. */
     public boolean coincideCon(SolicitudTransporte otra) {
         boolean coincide = otra != null && identificadorSolicitud != null && accion != null
                 && identificadorSolicitud.equals(otra.identificadorSolicitud) && accion == otra.accion;
-        if (coincide && accion.esConsultaOrden()) {
+        if (coincide) {
+            coincide = coincidePayload(otra);
+        }
+        return coincide;
+    }
+
+    private boolean coincidePayload(SolicitudTransporte otra) {
+        boolean coincide = true;
+        if (accion.esConsultaOrden()) {
             coincide = consultaOrden != null && consultaOrden.coincideCon(otra.consultaOrden);
+        } else if (accion.esDecisionOrden()) {
+            coincide = solicitudDecision != null && solicitudDecision.coincideCon(otra.solicitudDecision);
         }
         return coincide;
     }

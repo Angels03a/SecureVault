@@ -1,4 +1,5 @@
-param([switch]$ConMysql)
+param([switch]$ConMysql, [switch]$ConResolucionMfa)
+if ($ConResolucionMfa -and -not $ConMysql) { throw 'ConResolucionMfa requiere ConMysql.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
@@ -32,8 +33,10 @@ try {
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     foreach ($ruta in @('tests\securevault\common\protocolo\PruebasCreacionOrdenJson.java',
         'tests\securevault\common\protocolo\PruebasConsultaOrdenJson.java',
+        'tests\securevault\common\protocolo\PruebasDecisionProtocolo.java',
         'tests\securevault\core\seguridad\PruebasSesionFinanciera.java',
         'tests\securevault\core\persistencia\PruebasCreacionOrdenJdbc.java',
+        'tests\securevault\core\persistencia\PruebasResolucionOrdenJdbc.java',
         'tests\securevault\core\persistencia\PruebasResultadoAutorizacion.java')) {
         $sources += Join-Path $root $ruta
     }
@@ -42,12 +45,19 @@ try {
     $fallaron = @()
     & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore `
         securevault.common.protocolo.PruebasCreacionOrdenJson securevault.core.seguridad.PruebasSesionFinanciera `
-        securevault.common.protocolo.PruebasConsultaOrdenJson securevault.core.persistencia.PruebasResultadoAutorizacion
+        securevault.common.protocolo.PruebasConsultaOrdenJson `
+        securevault.core.persistencia.PruebasResultadoAutorizacion `
+        securevault.common.protocolo.PruebasDecisionProtocolo
     if ($LASTEXITCODE -ne 0) { $fallaron += 'protocolo y sesion' }
     if ($ConMysql) {
         & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore `
             securevault.core.persistencia.PruebasCreacionOrdenJdbc
         if ($LASTEXITCODE -ne 0) { $fallaron += 'creacion JDBC' }
+    }
+    if ($ConResolucionMfa) {
+        & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore `
+            securevault.core.persistencia.PruebasResolucionOrdenJdbc
+        if ($LASTEXITCODE -ne 0) { $fallaron += 'resolucion MFA JDBC' }
     }
     if ($fallaron.Count -gt 0) { throw ('Fallaron las suites: ' + ($fallaron -join ', ')) }
 } finally {

@@ -34,9 +34,15 @@ final class VerificacionMfaAcceso {
     }
 
     static VerificacionMfaAcceso crear(UUID identificadorUsuario, long instante, SecureRandom generadorSeguro) {
+        return new VerificacionMfaAcceso(generarIdentificador(generadorSeguro), identificadorUsuario, instante,
+                Math.addExact(instante, SEGUNDOS_VIGENCIA), 0, false);
+    }
+
+    /** Identificador de 128 bits aleatorios, compartido por los retos de acceso y decision. */
+    static String generarIdentificador(SecureRandom generadorSeguro) {
         byte[] aleatorios = new byte[16];
         char[] caracteres = new char[32];
-        VerificacionMfaAcceso verificacion;
+        String identificador;
         generadorSeguro.nextBytes(aleatorios);
         try {
             for (int indice = 0; indice < aleatorios.length; indice++) {
@@ -45,13 +51,12 @@ final class VerificacionMfaAcceso {
                 caracteres[indice * 2 + 1] = HEXADECIMAL[valor & 0x0f];
             }
             // El identificador no contiene la semilla ni el codigo TOTP.
-            verificacion = new VerificacionMfaAcceso(new String(caracteres), identificadorUsuario, instante,
-                    Math.addExact(instante, SEGUNDOS_VIGENCIA), 0, false);
+            identificador = new String(caracteres);
         } finally {
             Arrays.fill(aleatorios, (byte) 0);
             Arrays.fill(caracteres, '\0');
         }
-        return verificacion;
+        return identificador;
     }
 
     static boolean esIdentificadorValido(String identificador) {

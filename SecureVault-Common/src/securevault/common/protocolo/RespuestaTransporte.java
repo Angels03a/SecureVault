@@ -3,6 +3,7 @@ package securevault.common.protocolo;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,12 +22,18 @@ public final class RespuestaTransporte implements AutoCloseable {
             + "\"token\":\"(" + FORMATO_JWT + ")\"\\}\\}");
     private static final Pattern RESPUESTA_ORDEN = Pattern.compile(INICIO_OK
             + "\"orderId\":\"(" + UUID_CANONICO + ")\"\\}\\}");
+    private static final Pattern RESPUESTA_DESAFIO = Pattern.compile(INICIO_OK
+            + "\"orderId\":\"(" + UUID_CANONICO + ")\",\"orderHash\":\"([A-Za-z0-9+/]{43}=)\","
+            + "\"decision\":\"(AUTORIZADA|RECHAZADA)\",\"orderVersion\":([1-9][0-9]{0,9}),"
+            + "\"sessionId\":\"(" + UUID_CANONICO + ")\",\"challengeId\":\"([0-9a-f]{32})\","
+            + "\"expiresAt\":([1-9][0-9]{0,11})\\}\\}");
     private final CodigoRespuesta codigo;
     private final UUID identificadorOrden;
     private final String identificadorVerificacion;
     private final long venceUtc;
     private final CredencialLecturaUnica tokenSesion;
     private RespuestaConsultaOrden consultaOrden;
+    private DesafioDecision desafioDecision;
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token) {
@@ -50,6 +57,10 @@ public final class RespuestaTransporte implements AutoCloseable {
         } else {
             tokenSesion = null;
         }
+    }
+
+    public ResultadoOperacion<DesafioDecision> obtenerDesafioDecision() {
+        return ResultadoOperacion.desdeTransferencia(desafioDecision);
     }
 
     public CodigoRespuesta obtenerCodigo() {
@@ -152,6 +163,32 @@ public final class RespuestaTransporte implements AutoCloseable {
         return (crearInicio(solicitud) + "\"orderId\":\"" + orden + "\"}}").getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** El reto solo se entrega despues de confirmar su almacenamiento y evento. */
+    public static byte[] crearDesafioDecision(SolicitudTransporte solicitud, DesafioDecision desafio) {
+        if (solicitud.obtenerAccion() != AccionProtocolo.DECISION_CHALLENGE || desafio == null
+                || !solicitud.obtenerSolicitudDecision().esAceptado()) {
+            throw new IllegalArgumentException("Desafio financiero invalido");
+        }
+        SolicitudDecision contexto = solicitud.obtenerSolicitudDecision().obtenerValor();
+        return (crearInicio(solicitud) + "\"orderId\":\"" + contexto.obtenerOrden()
+                + "\",\"orderHash\":\"" + Base64.getEncoder().encodeToString(contexto.obtenerHashOrden())
+                + "\",\"decision\":\"" + contexto.obtenerDecision().name() + "\",\"orderVersion\":"
+                + desafio.obtenerVersion() + ",\"sessionId\":\"" + desafio.obtenerSesion()
+                + "\",\"challengeId\":\"" + desafio.obtenerIdentificador() + "\",\"expiresAt\":"
+                + desafio.obtenerVenceUtc() + "}}").getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** El Core confirma el resultado minimo despues del commit; no devuelve OTP ni evidencia sensible. */
+    public static byte[] crearResolucionConfirmada(SolicitudTransporte solicitud) {
+        if (solicitud.obtenerAccion() != AccionProtocolo.RESOLVE_ORDER
+                || !solicitud.obtenerSolicitudDecision().esAceptado()) {
+            throw new IllegalArgumentException("Resolucion financiera requerida");
+        }
+        SolicitudDecision contexto = solicitud.obtenerSolicitudDecision().obtenerValor();
+        return (crearInicio(solicitud) + "\"orderId\":\"" + contexto.obtenerOrden()
+                + "\",\"state\":\"" + contexto.obtenerDecision().name() + "\"}}").getBytes(StandardCharsets.US_ASCII);
+    }
+
     static String crearInicio(SolicitudTransporte solicitud) {
         return "{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
                 + "\",\"code\":\"OK\",\"payload\":{";
@@ -182,6 +219,12 @@ public final class RespuestaTransporte implements AutoCloseable {
                 interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
                         null, null, consulta.obtenerValor()));
             }
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.RESOLVE_ORDER
+                && solicitud.obtenerSolicitudDecision().esAceptado()
+                && Arrays.equals(respuesta, crearResolucionConfirmada(solicitud))) {
+            UUID orden = solicitud.obtenerSolicitudDecision().obtenerValor().obtenerOrden();
+            interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
+                    null, orden));
         } else if (permiteRespuestaConPayload(solicitud.obtenerAccion())) {
             ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
             if (lectura.esAceptado()) {
@@ -197,7 +240,8 @@ public final class RespuestaTransporte implements AutoCloseable {
     }
 
     private static boolean permiteRespuestaConPayload(AccionProtocolo accion) {
-        return !accion.requiereToken() || accion == AccionProtocolo.CREATE_ORDER;
+        return !accion.requiereToken() || accion == AccionProtocolo.CREATE_ORDER
+                || accion == AccionProtocolo.DECISION_CHALLENGE;
     }
 
     private static ResultadoOperacion<RespuestaTransporte> interpretarRechazo(byte[] respuesta,
@@ -215,13 +259,15 @@ public final class RespuestaTransporte implements AutoCloseable {
     private static boolean esRechazoPermitido(CodigoRespuesta codigo, SolicitudTransporte solicitud) {
         boolean permitido = codigo == CodigoRespuesta.UNAVAILABLE || codigo == CodigoRespuesta.INVALID_REQUEST
                 || codigo == CodigoRespuesta.UNAUTHENTICATED;
-        if (solicitud.obtenerAccion().requiereToken()) {
+        AccionProtocolo accion = solicitud.obtenerAccion();
+        if (accion.requiereToken()) {
             permitido = permitido || codigo == CodigoRespuesta.FORBIDDEN;
-            if (solicitud.obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+            if (accion == AccionProtocolo.CREATE_ORDER || accion.esDecisionOrden()) {
                 permitido = permitido || codigo == CodigoRespuesta.CONFLICT;
             }
-        } else {
-            permitido = permitido || codigo == CodigoRespuesta.RATE_LIMITED;
+        }
+        if (codigo == CodigoRespuesta.RATE_LIMITED) {
+            permitido = !accion.requiereToken() || accion.esDecisionOrden();
         }
         return permitido;
     }
@@ -244,6 +290,8 @@ public final class RespuestaTransporte implements AutoCloseable {
                 interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
                         null, UUID.fromString(orden.group(2))));
             }
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.DECISION_CHALLENGE) {
+            interpretada = interpretarDesafio(respuesta, solicitud);
         } else if (solicitud.obtenerAccion() == AccionProtocolo.MFA_VERIFY) {
             Matcher sesion = RESPUESTA_MFA.matcher(CharBuffer.wrap(respuesta));
             if (coincideSolicitud(sesion, solicitud)) {
@@ -252,6 +300,33 @@ public final class RespuestaTransporte implements AutoCloseable {
             }
         }
         return interpretada;
+    }
+
+    private static ResultadoOperacion<RespuestaTransporte> interpretarDesafio(char[] respuesta,
+            SolicitudTransporte solicitud) {
+        ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
+        Matcher campos = RESPUESTA_DESAFIO.matcher(CharBuffer.wrap(respuesta));
+        if (coincideSolicitud(campos, solicitud) && solicitud.obtenerSolicitudDecision().esAceptado()) {
+            SolicitudDecision contexto = solicitud.obtenerSolicitudDecision().obtenerValor();
+            if (coincideContextoDesafio(campos, contexto)) {
+                ResultadoOperacion<DesafioDecision> desafio = DesafioDecision.crear(campos.group(7),
+                        UUID.fromString(campos.group(6)), Long.parseLong(campos.group(5)),
+                        Long.parseLong(campos.group(8)));
+                if (desafio.esAceptado()) {
+                    RespuestaTransporte confirmada = new RespuestaTransporte(CodigoRespuesta.OK,
+                            null, 0, null, contexto.obtenerOrden());
+                    confirmada.desafioDecision = desafio.obtenerValor();
+                    interpretada = ResultadoOperacion.aceptado(confirmada);
+                }
+            }
+        }
+        return interpretada;
+    }
+
+    private static boolean coincideContextoDesafio(Matcher campos, SolicitudDecision contexto) {
+        return contexto.obtenerOrden().toString().equals(campos.group(2))
+                && Base64.getEncoder().encodeToString(contexto.obtenerHashOrden()).equals(campos.group(3))
+                && contexto.obtenerDecision().name().equals(campos.group(4));
     }
 
     private static boolean coincideSolicitud(Matcher respuesta, SolicitudTransporte solicitud) {

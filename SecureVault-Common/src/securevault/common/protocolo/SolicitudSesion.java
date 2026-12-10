@@ -1,6 +1,9 @@
 package securevault.common.protocolo;
 
 import java.nio.CharBuffer;
+import java.io.IOException;
+import java.util.Base64;
+import securevault.common.dominio.DecisionFirmada;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -15,15 +18,25 @@ public final class SolicitudSesion implements AutoCloseable {
     private final SolicitudTransporte transporte;
     private final CredencialLecturaUnica tokenSesion;
     private final OrdenFirmada ordenFirmada;
+    private final CredencialLecturaUnica codigoDecision;
 
     SolicitudSesion(SolicitudTransporte transporte, char[] token) {
         this(transporte, token, null);
     }
 
     SolicitudSesion(SolicitudTransporte transporte, char[] token, OrdenFirmada ordenFirmada) {
+        this(transporte, token, ordenFirmada, null);
+    }
+
+    SolicitudSesion(SolicitudTransporte transporte, char[] token, OrdenFirmada ordenFirmada, char[] totp) {
         this.transporte = transporte;
         tokenSesion = new CredencialLecturaUnica(token);
         this.ordenFirmada = ordenFirmada;
+        if (totp != null) {
+            codigoDecision = new CredencialLecturaUnica(totp);
+        } else {
+            codigoDecision = null;
+        }
     }
 
     /** LOGOUT exige payload vacio; la lectura generica no habilita negocio financiero. */
@@ -73,6 +86,11 @@ public final class SolicitudSesion implements AutoCloseable {
         return orden;
     }
 
+    /** Transfiere el TOTP para una unica comprobacion autoritativa. */
+    public ResultadoOperacion<CredencialLecturaUnica> obtenerCodigoDecision() {
+        return ResultadoOperacion.desdeTransferencia(codigoDecision);
+    }
+
     /** Consume el token transferido; el llamador conserva la responsabilidad de limpiar la trama. */
     public static ResultadoOperacion<byte[]> crearLogout(UUID solicitud, CredencialLecturaUnica token) {
         return crearSolicitudProtegida(new SolicitudTransporte(solicitud, AccionProtocolo.LOGOUT), token);
@@ -87,6 +105,90 @@ public final class SolicitudSesion implements AutoCloseable {
         return crearSolicitudProtegida(transporte, token);
     }
 
+    public static ResultadoOperacion<byte[]> crearDesafio(UUID solicitud, SolicitudDecision decision,
+            CredencialLecturaUnica token) {
+        SolicitudTransporte transporte = null;
+        if (decision != null && !decision.obtenerEvidencia().esAceptado()) {
+            transporte = new SolicitudTransporte(solicitud, AccionProtocolo.DECISION_CHALLENGE, null, decision);
+        }
+        return crearSolicitudProtegida(transporte, token);
+    }
+
+    // Cuatro parametros independientes: requestId, evidencia y dos credenciales de lectura unica.
+    public static ResultadoOperacion<byte[]> crearResolucion(UUID solicitud, DecisionFirmada decision,
+            CredencialLecturaUnica token, CredencialLecturaUnica totp) throws IOException {
+        ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
+        try (CredencialLecturaUnica lecturaToken = token; CredencialLecturaUnica lecturaTotp = totp) {
+            if (solicitud != null && decision != null && lecturaToken != null && lecturaTotp != null) {
+                ResultadoOperacion<char[]> caracteres = lecturaTotp.consumir();
+                if (caracteres.esAceptado()) {
+                    char[] codigo = caracteres.obtenerValor();
+                    try {
+                        trama = codificarResolucion(solicitud, decision, lecturaToken, codigo);
+                    } finally {
+                        Arrays.fill(codigo, '\0');
+                    }
+                }
+            }
+        }
+        return trama;
+    }
+
+    // Cuatro parametros: el codigo nunca se conserva en el contexto ni se convierte a String.
+    private static ResultadoOperacion<byte[]> codificarResolucion(UUID solicitud, DecisionFirmada decision,
+            CredencialLecturaUnica token, char[] codigo) throws IOException {
+        ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
+        ResultadoOperacion<char[]> lectura = token.consumir();
+        if (lectura.esAceptado()) {
+            char[] caracteres = lectura.obtenerValor();
+            try {
+                if (esTokenValido(caracteres) && codigo.length == 6 && sonDigitos(codigo)) {
+                    trama = ResultadoOperacion.aceptado(construirResolucion(solicitud, decision, caracteres, codigo));
+                }
+            } finally {
+                Arrays.fill(caracteres, '\0');
+            }
+        }
+        return trama;
+    }
+
+    private static boolean sonDigitos(char[] codigo) {
+        boolean valido = true;
+        for (char digito : codigo) {
+            valido = valido && digito >= '0' && digito <= '9';
+        }
+        return valido;
+    }
+
+    private static boolean esTokenValido(char[] caracteres) {
+        return caracteres.length <= LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION
+                && FORMATO_TOKEN.matcher(CharBuffer.wrap(caracteres)).matches();
+    }
+
+    // Cuatro parametros: las dos credenciales permanecen en arreglos de vida acotada.
+    private static byte[] construirResolucion(UUID solicitud, DecisionFirmada decision, char[] token, char[] codigo)
+            throws IOException {
+        String camposPublicos = "{\"decisionCanonical\":\""
+                + Base64.getEncoder().encodeToString(decision.obtenerDecision().obtenerBytesCanonicos())
+                + "\",\"signature\":\"" + Base64.getEncoder().encodeToString(decision.copiarFirma())
+                + "\",\"totp\":\"";
+        SolicitudTransporte transporte = new SolicitudTransporte(solicitud, AccionProtocolo.RESOLVE_ORDER);
+        byte[] prefijo = camposPublicos.getBytes(StandardCharsets.US_ASCII);
+        byte[] payload = Arrays.copyOf(prefijo, prefijo.length + codigo.length + 2);
+        for (int indice = 0; indice < codigo.length; indice++) {
+            payload[prefijo.length + indice] = (byte) codigo[indice];
+        }
+        payload[payload.length - 2] = '"';
+        payload[payload.length - 1] = '}';
+        byte[] trama;
+        try {
+            trama = construirTrama(transporte, token, payload);
+        } finally {
+            Arrays.fill(payload, (byte) 0);
+        }
+        return trama;
+    }
+
     private static ResultadoOperacion<byte[]> crearSolicitudProtegida(SolicitudTransporte solicitud,
             CredencialLecturaUnica token) {
         ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
@@ -97,8 +199,7 @@ public final class SolicitudSesion implements AutoCloseable {
                     char[] caracteres = lectura.obtenerValor();
                     try {
                         if (solicitud != null && solicitud.obtenerIdentificadorSolicitud() != null
-                                && caracteres.length <= LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION
-                                && FORMATO_TOKEN.matcher(CharBuffer.wrap(caracteres)).matches()) {
+                                && esTokenValido(caracteres)) {
                             trama = ResultadoOperacion.aceptado(codificarProtegida(solicitud, caracteres));
                         }
                     } finally {
@@ -111,21 +212,31 @@ public final class SolicitudSesion implements AutoCloseable {
     }
 
     private static byte[] codificarProtegida(SolicitudTransporte solicitud, char[] token) {
-        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
-                + "\",\"action\":\"" + solicitud.obtenerAccion().name() + "\",\"token\":\"")
-                .getBytes(StandardCharsets.US_ASCII);
         String payload = "{}";
         ResultadoOperacion<ConsultaOrden> consulta = solicitud.obtenerConsultaOrden();
         if (consulta.esAceptado()) {
             payload = consulta.obtenerValor().codificarPayload();
         }
-        byte[] sufijo = ("\",\"payload\":" + payload + "}").getBytes(StandardCharsets.US_ASCII);
-        byte[] trama = new byte[prefijo.length + token.length + sufijo.length];
+        ResultadoOperacion<SolicitudDecision> decision = solicitud.obtenerSolicitudDecision();
+        if (decision.esAceptado()) {
+            payload = decision.obtenerValor().codificarDesafio();
+        }
+        return construirTrama(solicitud, token, payload.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static byte[] construirTrama(SolicitudTransporte solicitud, char[] token, byte[] payload) {
+        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
+                + "\",\"action\":\"" + solicitud.obtenerAccion().name() + "\",\"token\":\"")
+                .getBytes(StandardCharsets.US_ASCII);
+        byte[] sufijo = "\",\"payload\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] trama = new byte[prefijo.length + token.length + sufijo.length + payload.length + 1];
         System.arraycopy(prefijo, 0, trama, 0, prefijo.length);
         for (int indice = 0; indice < token.length; indice++) {
             trama[prefijo.length + indice] = (byte) token[indice];
         }
         System.arraycopy(sufijo, 0, trama, prefijo.length + token.length, sufijo.length);
+        System.arraycopy(payload, 0, trama, prefijo.length + token.length + sufijo.length, payload.length);
+        trama[trama.length - 1] = '}';
         return trama;
     }
 
@@ -140,6 +251,9 @@ public final class SolicitudSesion implements AutoCloseable {
     @Override
     public void close() {
         tokenSesion.close();
+        if (codigoDecision != null) {
+            codigoDecision.close();
+        }
         if (ordenFirmada != null) {
             ordenFirmada.close();
         }
