@@ -5,6 +5,7 @@ import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.UUID;
+import securevault.common.dominio.EstadoFirmaConsultada;
 import securevault.common.dominio.OrdenCanonica;
 import securevault.common.dominio.OrdenFirmada;
 import securevault.common.protocolo.ResultadoOperacion;
@@ -51,6 +52,27 @@ public final class VerificadorOrdenFirmada {
             esValida = clave.esAceptado() && verificarFirma(clave.obtenerValor(), solicitud);
         }
         return esValida;
+    }
+
+    /** No acredita fecha de firma; cualquier revocacion deja la autenticidad historica indeterminada. */
+    public EstadoFirmaConsultada verificarConsulta(OrdenFirmada evidencia)
+            throws IOException, GeneralSecurityException {
+        if (!registro.sigueInstalado()) {
+            throw new GeneralSecurityException("Registro de claves cambio; reinicio requerido");
+        }
+        EstadoFirmaConsultada estado = EstadoFirmaConsultada.INVALIDA;
+        if (evidencia != null && evidencia.estaAbierta()) {
+            OrdenCanonica orden = evidencia.obtenerOrden();
+            ResultadoOperacion<ClavePublicaFirma> clave = registro.buscarHistorica(
+                    UUID.fromString(orden.obtenerIdentificadorOperador()), orden.obtenerIdentificadorClaveOperador());
+            if (clave.esAceptado() && verificarFirma(clave.obtenerValor(), evidencia)) {
+                estado = EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE;
+                if (clave.obtenerValor().obtenerRevocadaDesde() != 0) {
+                    estado = EstadoFirmaConsultada.INDETERMINADA;
+                }
+            }
+        }
+        return estado;
     }
 
     private static boolean correspondeAlTitular(IdentidadSesion identidad, OrdenFirmada solicitud) {

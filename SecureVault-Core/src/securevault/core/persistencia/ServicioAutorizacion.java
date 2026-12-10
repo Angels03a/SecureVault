@@ -31,6 +31,7 @@ final class ServicioAutorizacion {
     private final BitacoraSeguridadJdbc bitacora;
     private final Clock reloj;
     private final ServicioCreacionOrden creacion;
+    private final ServicioConsultaOrden consultas;
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
 
     ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
@@ -40,34 +41,53 @@ final class ServicioAutorizacion {
 
     ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
             UUID identificadorInstalacion, Clock reloj, ServicioCreacionOrden creacion) {
-        if (conexiones == null || tokens == null || reloj == null) {
+        this(conexiones, tokens, identificadorInstalacion, reloj, creacion, null);
+    }
+
+    ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
+            UUID identificadorInstalacion, Clock reloj, ServicioCreacionOrden creacion,
+            ServicioConsultaOrden consultas) {
+        if (conexiones == null || tokens == null || reloj == null || (consultas != null && creacion == null)) {
             throw new IllegalArgumentException("Configuracion de autorizacion incompleta");
         }
         this.conexiones = conexiones;
         this.tokens = tokens;
         this.reloj = reloj;
         this.creacion = creacion;
+        this.consultas = consultas;
         bitacora = new BitacoraSeguridadJdbc(identificadorInstalacion);
     }
 
-    /** Los rechazos se auditan; nunca entrega OK antes de confirmar y cerrar la transaccion. */
+    /** Conserva el contrato de las pruebas y de los consumidores que solo requieren el codigo. */
     CodigoRespuesta procesar(SolicitudSesion solicitud) {
-        CodigoRespuesta codigo = CodigoRespuesta.UNAVAILABLE;
+        CodigoRespuesta codigo;
+        try (ResultadoAutorizacion resultado = procesarConfirmado(solicitud)) {
+            codigo = resultado.obtenerCodigo();
+        }
+        return codigo;
+    }
+
+    /** Los bytes sensibles solo se transfieren despues del commit y cierre de la conexion. */
+    ResultadoAutorizacion procesarConfirmado(SolicitudSesion solicitud) {
+        ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAVAILABLE);
         if (solicitud != null) {
             try {
                 ResultadoOperacion<IdentidadSesion> identidad = validarSesion(solicitud);
                 try (Connection conexion = conexiones.abrir()) {
-                    codigo = confirmarTransaccion(conexion, solicitud, identidad);
+                    resultado = confirmarTransaccion(conexion, solicitud, identidad);
                 }
+                resultado.marcarConfirmado();
             } catch (SQLException excepcion) {
+                resultado.close();
                 conexiones.notificarFallo(excepcion);
-                codigo = CodigoRespuesta.UNAVAILABLE;
+                resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAVAILABLE);
             } catch (IOException | GeneralSecurityException | RuntimeException excepcion) {
+                resultado.close();
                 notificarFallo(excepcion);
-                codigo = CodigoRespuesta.UNAVAILABLE;
+                resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAVAILABLE);
             }
         }
-        return codigo;
+        return resultado;
     }
 
     private ResultadoOperacion<IdentidadSesion> validarSesion(SolicitudSesion solicitud) {
@@ -85,33 +105,49 @@ final class ServicioAutorizacion {
         return identidad;
     }
 
-    private CodigoRespuesta confirmarTransaccion(Connection conexion, SolicitudSesion solicitud,
+    private ResultadoAutorizacion confirmarTransaccion(Connection conexion, SolicitudSesion solicitud,
             ResultadoOperacion<IdentidadSesion> identidad) throws SQLException, IOException, GeneralSecurityException {
         conexion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         conexion.setAutoCommit(false);
-        CodigoRespuesta codigo;
+        ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAVAILABLE);
         try {
-            codigo = procesarEnTransaccion(conexion, solicitud.obtenerTransporte(), identidad,
-                    solicitud.obtenerOrdenFirmada());
-            if (codigo == CodigoRespuesta.OK && creacion != null
-                    && solicitud.obtenerTransporte().obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+            SolicitudTransporte transporte = solicitud.obtenerTransporte();
+            resultado = evaluarEnTransaccion(conexion, transporte, identidad, solicitud.obtenerOrdenFirmada());
+            if (resultado.obtenerCodigo() == CodigoRespuesta.OK && esNegocioHabilitado(transporte.obtenerAccion())) {
                 creacion.exigirRegistroVigente();
+                if (transporte.obtenerAccion().esConsultaOrden() && !tokens.estaVigente(identidad.obtenerValor())) {
+                    resultado.close();
+                    conexion.rollback();
+                    registrarVencimiento(conexion, transporte, identidad.obtenerValor());
+                    resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAUTHENTICATED);
+                }
             }
             conexion.commit();
         } catch (SQLException | IOException | GeneralSecurityException | RuntimeException excepcion) {
+            resultado.close();
             conexiones.revertir(conexion, excepcion);
             throw excepcion;
         }
-        return codigo;
+        return resultado;
+    }
+
+    /** Registra el rechazo sin conservar un evento exitoso de una consulta vencida. */
+    private void registrarVencimiento(Connection conexion, SolicitudTransporte transporte, IdentidadSesion identidad)
+            throws SQLException, GeneralSecurityException {
+        bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
+                transporte.obtenerIdentificadorSolicitud().toString(),
+                identidad.obtenerIdentificadorUsuario().toString(),
+                null, transporte.obtenerAccion().name(), null, CodigoRespuesta.UNAUTHENTICATED.name(),
+                "TOKEN_EXPIRADO", null));
     }
 
     /** Resultado tentativo interno para pruebas; no concede permisos fuera de la transaccion. */
     CodigoRespuesta procesarEnTransaccion(Connection conexion, SolicitudTransporte solicitud,
             ResultadoOperacion<IdentidadSesion> identidad) throws SQLException, GeneralSecurityException {
         CodigoRespuesta codigo;
-        try {
-            codigo = procesarEnTransaccion(conexion, solicitud, identidad,
-                    ResultadoOperacion.<OrdenFirmada>rechazado());
+        try (ResultadoAutorizacion resultado = evaluarEnTransaccion(conexion, solicitud, identidad,
+                ResultadoOperacion.<OrdenFirmada>rechazado())) {
+            codigo = resultado.obtenerCodigo();
         } catch (IOException excepcion) {
             throw new GeneralSecurityException("Fallo de registro en transaccion de autorizacion", excepcion);
         }
@@ -119,47 +155,55 @@ final class ServicioAutorizacion {
     }
 
     // Cuatro parametros: metadatos, identidad verificada, evidencia opcional y transaccion del llamador.
-    private CodigoRespuesta procesarEnTransaccion(Connection conexion, SolicitudTransporte solicitud,
+    private ResultadoAutorizacion evaluarEnTransaccion(Connection conexion, SolicitudTransporte solicitud,
             ResultadoOperacion<IdentidadSesion> identidad, ResultadoOperacion<OrdenFirmada> evidencia)
             throws SQLException, IOException, GeneralSecurityException {
         if (conexion.getAutoCommit() || conexion.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED) {
             throw new SQLException("Autorizacion requiere transaccion READ COMMITTED");
         }
-        CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
+        ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAUTHENTICATED);
         if (identidad.esAceptado()) {
-            codigo = evaluarSesion(conexion, solicitud, identidad.obtenerValor(), evidencia);
+            resultado = evaluarSesion(conexion, solicitud, identidad.obtenerValor(), evidencia);
         } else {
             bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
                     solicitud.obtenerIdentificadorSolicitud().toString(), null, null,
-                    solicitud.obtenerAccion().name(), null, codigo.name(), "TOKEN_INVALIDO", null));
+                    solicitud.obtenerAccion().name(), null, resultado.obtenerCodigo().name(), "TOKEN_INVALIDO", null));
         }
-        return codigo;
+        return resultado;
     }
 
     // Cuatro parametros: conserva evidencia y contexto autenticado mientras se bloquea la cuenta.
-    private CodigoRespuesta evaluarSesion(Connection conexion, SolicitudTransporte solicitud, IdentidadSesion identidad,
-            ResultadoOperacion<OrdenFirmada> evidencia) throws SQLException, IOException, GeneralSecurityException {
+    private ResultadoAutorizacion evaluarSesion(Connection conexion, SolicitudTransporte solicitud,
+            IdentidadSesion identidad, ResultadoOperacion<OrdenFirmada> evidencia)
+            throws SQLException, IOException, GeneralSecurityException {
         ResultadoOperacion<AccesoUsuarioJdbc> usuario = AccesoUsuarioJdbc.bloquearUsuario(conexion,
                 identidad.obtenerIdentificadorUsuario());
-        CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
+        ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.UNAUTHENTICATED);
         if (usuario.esAceptado()) {
-            codigo = evaluarCuenta(conexion, solicitud, identidad, evidencia, usuario.obtenerValor().consultarRol());
+            if (solicitud.obtenerAccion().esConsultaOrden() && !tokens.estaVigente(identidad)) {
+                registrarVencimiento(conexion, solicitud, identidad);
+            } else {
+                resultado = evaluarCuenta(conexion, solicitud, identidad, evidencia,
+                        usuario.obtenerValor().consultarRol());
+            }
         } else {
             bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
                     solicitud.obtenerIdentificadorSolicitud().toString(),
                     identidad.obtenerIdentificadorUsuario().toString(),
-                    null, solicitud.obtenerAccion().name(), null, codigo.name(), "CUENTA_NO_DISPONIBLE", null));
+                    null, solicitud.obtenerAccion().name(), null, resultado.obtenerCodigo().name(),
+                    "CUENTA_NO_DISPONIBLE", null));
         }
-        return codigo;
+        return resultado;
     }
 
     // Cinco parametros: el rol se obtiene de la cuenta bloqueada, nunca de la evidencia ni del token.
-    private CodigoRespuesta evaluarCuenta(Connection conexion, SolicitudTransporte solicitud, IdentidadSesion identidad,
-            ResultadoOperacion<OrdenFirmada> evidencia, String rol)
+    private ResultadoAutorizacion evaluarCuenta(Connection conexion, SolicitudTransporte solicitud,
+            IdentidadSesion identidad, ResultadoOperacion<OrdenFirmada> evidencia, String rol)
             throws SQLException, IOException, GeneralSecurityException {
         CodigoRespuesta codigo = CodigoRespuesta.UNAUTHENTICATED;
         String motivo = "SESION_REVOCADA";
         boolean esEventoDelegado = false;
+        ResultadoAutorizacion resultado = new ResultadoAutorizacion(codigo);
         if (!esRolConocido(rol)) {
             rol = null;
             codigo = CodigoRespuesta.FORBIDDEN;
@@ -173,19 +217,28 @@ final class ServicioAutorizacion {
             registrarRevocacion(conexion, identidad);
             codigo = CodigoRespuesta.OK;
         } else if (solicitud.obtenerAccion() == AccionProtocolo.CREATE_ORDER && creacion != null) {
-            codigo = creacion.procesar(conexion, solicitud, identidad, evidencia);
+            resultado = new ResultadoAutorizacion(creacion.procesar(conexion, solicitud, identidad, evidencia));
+            esEventoDelegado = true;
+        } else if (solicitud.obtenerAccion().esConsultaOrden() && consultas != null) {
+            resultado = consultas.procesar(conexion, solicitud, identidad);
             esEventoDelegado = true;
         } else {
             codigo = CodigoRespuesta.UNAVAILABLE;
             motivo = "OPERACION_NO_HABILITADA";
         }
         if (!esEventoDelegado) {
+            resultado = new ResultadoAutorizacion(codigo);
             bitacora.registrar(conexion, new EventoBitacora(obtenerInstante(),
                     solicitud.obtenerIdentificadorSolicitud().toString(),
                     identidad.obtenerIdentificadorUsuario().toString(),
                     rol, solicitud.obtenerAccion().name(), null, codigo.name(), motivo, null));
         }
-        return codigo;
+        return resultado;
+    }
+
+    private boolean esNegocioHabilitado(AccionProtocolo accion) {
+        return (accion == AccionProtocolo.CREATE_ORDER && creacion != null)
+                || (accion.esConsultaOrden() && consultas != null);
     }
 
     private static boolean esRolConocido(String rol) {

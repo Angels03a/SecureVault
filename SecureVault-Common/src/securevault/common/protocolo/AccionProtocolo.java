@@ -23,6 +23,10 @@ public enum AccionProtocolo {
         return requiereToken;
     }
 
+    public boolean esConsultaOrden() {
+        return this == LIST_PENDING || this == GET_ORDER;
+    }
+
     public static ResultadoOperacion<AccionProtocolo> interpretarAccion(String nombreEnProtocolo) {
         ResultadoOperacion<AccionProtocolo> accion = ResultadoOperacion.rechazado();
         for (AccionProtocolo accionCandidata : values()) {

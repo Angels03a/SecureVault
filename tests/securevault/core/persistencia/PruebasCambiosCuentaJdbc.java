@@ -23,7 +23,10 @@ import static org.junit.Assert.assertTrue;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
+import securevault.common.protocolo.ConsultaOrden;
+import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudSesion;
+import securevault.common.seguridad.CredencialLecturaUnica;
 import securevault.core.seguridad.ServicioTokenSesion;
 
 /** Pruebas administrativas opcionales: todas las mutaciones se revierten, incluso ante fallo de una asercion. */
@@ -109,6 +112,8 @@ public final class PruebasCambiosCuentaJdbc {
         cambiarRol("SUPERVISOR");
         assertEquals(CodigoRespuesta.FORBIDDEN, procesar(AccionProtocolo.AUDIT, token));
         assertEquals(CodigoRespuesta.UNAVAILABLE, procesar(AccionProtocolo.LIST_PENDING, token));
+        cambiarRol("OPERADOR");
+        assertEquals(CodigoRespuesta.FORBIDDEN, procesar(AccionProtocolo.LIST_PENDING, token));
     }
 
     @Test
@@ -136,9 +141,31 @@ public final class PruebasCambiosCuentaJdbc {
     private CodigoRespuesta procesar(AccionProtocolo accion, String token)
             throws SQLException, GeneralSecurityException {
         CodigoRespuesta codigo;
-        try (SolicitudSesion solicitud = PruebasAutorizacionJdbc.crearSolicitud(UUID.randomUUID(), accion, token)) {
+        try (SolicitudSesion solicitud = crearSolicitud(accion, token)) {
             codigo = servicio.procesarEnTransaccion(conexion, solicitud.obtenerTransporte(), tokens.validar(token));
         }
         return codigo;
+    }
+
+    private SolicitudSesion crearSolicitud(AccionProtocolo accion, String token) {
+        SolicitudSesion solicitud;
+        if (accion == AccionProtocolo.LIST_PENDING) {
+            ResultadoOperacion<ConsultaOrden> consulta = ConsultaOrden.crearListado("");
+            assertTrue(consulta.esAceptado());
+            ResultadoOperacion<byte[]> trama = SolicitudSesion.crearConsulta(UUID.randomUUID(),
+                    consulta.obtenerValor(), new CredencialLecturaUnica(token.toCharArray()));
+            assertTrue(trama.esAceptado());
+            byte[] cuerpo = trama.obtenerValor();
+            try {
+                ResultadoOperacion<SolicitudSesion> lectura = SolicitudSesion.interpretar(cuerpo);
+                assertTrue(lectura.esAceptado());
+                solicitud = lectura.obtenerValor();
+            } finally {
+                Arrays.fill(cuerpo, (byte) 0);
+            }
+        } else {
+            solicitud = PruebasAutorizacionJdbc.crearSolicitud(UUID.randomUUID(), accion, token);
+        }
+        return solicitud;
     }
 }

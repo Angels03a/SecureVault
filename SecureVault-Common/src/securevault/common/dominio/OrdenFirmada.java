@@ -8,6 +8,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import securevault.common.protocolo.ResultadoOperacion;
 
 /** Orden recibida y respaldos coherentes con sus hashes; aun no acredita autenticidad ni autorizacion. */
@@ -87,6 +88,35 @@ public final class OrdenFirmada implements AutoCloseable {
             contenido = ResultadoOperacion.aceptado(contenidos.get(posicion).clone());
         }
         return contenido;
+    }
+
+    /** Seleccion por identidad dentro de esta orden; no busca archivos globales ni usa rutas. */
+    public ResultadoOperacion<byte[]> copiarContenidoRespaldo(UUID identificador) {
+        ResultadoOperacion<byte[]> contenido = ResultadoOperacion.rechazado();
+        ResultadoOperacion<Integer> posicion = buscarPosicionRespaldo(identificador);
+        if (posicion.esAceptado()) {
+            contenido = copiarContenidoRespaldo(posicion.obtenerValor());
+        }
+        return contenido;
+    }
+
+    public boolean contieneRespaldo(UUID identificador) {
+        return buscarPosicionRespaldo(identificador).esAceptado();
+    }
+
+    private ResultadoOperacion<Integer> buscarPosicionRespaldo(UUID identificador) {
+        ResultadoOperacion<Integer> encontrada = ResultadoOperacion.rechazado();
+        if (estaAbierta() && identificador != null) {
+            List<RespaldoCanonico> respaldos = orden.obtenerRespaldos();
+            int posicion = 0;
+            while (!encontrada.esAceptado() && posicion < respaldos.size()) {
+                if (identificador.toString().equals(respaldos.get(posicion).obtenerIdentificador())) {
+                    encontrada = ResultadoOperacion.aceptado(posicion);
+                }
+                posicion++;
+            }
+        }
+        return encontrada;
     }
 
     public ResultadoOperacion<byte[]> copiarFirma() {

@@ -139,6 +139,12 @@ public final class ServicioTokenSesion {
         return identidad;
     }
 
+    /** Revalida el vencimiento de una identidad ya autenticada con la misma tolerancia del JWT. */
+    public boolean estaVigente(IdentidadSesion identidad) {
+        long ahora = reloj.instant().getEpochSecond();
+        return identidad != null && ahora >= 0 && ahora < identidad.obtenerVenceUtc() + TOLERANCIA_SEGUNDOS;
+    }
+
     private JsonNode leerJson(String segmento) throws IOException {
         byte[] contenido = Base64.getUrlDecoder().decode(segmento);
         JsonNode documento = null;

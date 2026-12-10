@@ -9,6 +9,9 @@ import securevault.common.protocolo.ResultadoOperacion;
 /** Descriptor inmutable calculado desde los bytes recibidos, no desde un hash declarado por el cliente. */
 public final class RespaldoCanonico {
     public static final int MAX_BYTES = 1024 * 1024;
+    private static final String MIME_PDF = "application/pdf";
+    private static final String MIME_PNG = "image/png";
+    private static final String MIME_JPEG = "image/jpeg";
     private final String identificadorRespaldo;
     private final String mime;
     private final String nombreArchivo;
@@ -30,14 +33,28 @@ public final class RespaldoCanonico {
             String nombreArchivo,
             byte[] contenido) throws NoSuchAlgorithmException {
         ResultadoOperacion<RespaldoCanonico> respaldo = ResultadoOperacion.rechazado();
-        if (CodificacionCanonica.esUuidCanonico(identificadorRespaldo) && esNombreValido(nombreArchivo)
-                && contenido != null && contenido.length > 0 && contenido.length <= MAX_BYTES
+        if (contenido != null && contenido.length > 0 && contenido.length <= MAX_BYTES
                 && coincideTipo(mime, contenido)) {
-            byte[] hashContenido = MessageDigest.getInstance("SHA-256").digest(contenido);
-            respaldo = ResultadoOperacion.aceptado(
-                    new RespaldoCanonico(identificadorRespaldo, mime, nombreArchivo, contenido.length, hashContenido));
+            respaldo = interpretarDescriptor(identificadorRespaldo, mime, nombreArchivo, contenido.length,
+                    MessageDigest.getInstance("SHA-256").digest(contenido));
         }
         return respaldo;
+    }
+
+    // Cinco campos independientes del descriptor ORDER-v1; no acredita los bytes de un respaldo.
+    static ResultadoOperacion<RespaldoCanonico> interpretarDescriptor(String identificador, String mime,
+            String nombre, int longitud, byte[] hash) {
+        ResultadoOperacion<RespaldoCanonico> respaldo = ResultadoOperacion.rechazado();
+        if (CodificacionCanonica.esUuidCanonico(identificador) && esNombreValido(nombre)
+                && esMimeAdmitido(mime) && longitud > 0 && longitud <= MAX_BYTES && hash != null && hash.length == 32) {
+            respaldo = ResultadoOperacion.aceptado(new RespaldoCanonico(identificador, mime, nombre, longitud,
+                    hash.clone()));
+        }
+        return respaldo;
+    }
+
+    private static boolean esMimeAdmitido(String mime) {
+        return MIME_PDF.equals(mime) || MIME_PNG.equals(mime) || MIME_JPEG.equals(mime);
     }
 
     private static boolean esNombreValido(String nombreArchivo) {
@@ -49,11 +66,11 @@ public final class RespaldoCanonico {
     // Comprobacion inicial de tipo, no sustituye validacion estructural ni garantiza que un archivo sea inocuo.
     private static boolean coincideTipo(String mime, byte[] contenido) {
         boolean coincide = false;
-        if ("application/pdf".equals(mime)) {
+        if (MIME_PDF.equals(mime)) {
             coincide = comienzaCon(contenido, new byte[] {37, 80, 68, 70, 45});
-        } else if ("image/png".equals(mime)) {
+        } else if (MIME_PNG.equals(mime)) {
             coincide = comienzaCon(contenido, new byte[] {(byte) 137, 80, 78, 71, 13, 10, 26, 10});
-        } else if ("image/jpeg".equals(mime)) {
+        } else if (MIME_JPEG.equals(mime)) {
             coincide = comienzaCon(contenido, new byte[] {(byte) 255, (byte) 216, (byte) 255});
         }
         return coincide;
@@ -81,14 +98,18 @@ public final class RespaldoCanonico {
         return nombreArchivo;
     }
 
+    public int obtenerLongitudContenido() {
+        return longitudContenido;
+    }
+
     public byte[] obtenerHashContenido() {
         return hashContenido.clone();
     }
 
     /** Comprueba los bytes que se conservaran, no un hash declarado por el cliente. */
-    boolean coincideContenido(byte[] contenido) throws NoSuchAlgorithmException {
+    public boolean coincideContenido(byte[] contenido) throws NoSuchAlgorithmException {
         boolean coincide = false;
-        if (contenido != null && contenido.length == longitudContenido) {
+        if (contenido != null && contenido.length == longitudContenido && coincideTipo(mime, contenido)) {
             byte[] hashRecibido = MessageDigest.getInstance("SHA-256").digest(contenido);
             coincide = MessageDigest.isEqual(hashContenido, hashRecibido);
         }

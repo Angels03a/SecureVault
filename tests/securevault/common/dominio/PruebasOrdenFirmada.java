@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.assertArrayEquals;
@@ -43,6 +44,39 @@ public final class PruebasOrdenFirmada {
             assertArrayEquals(contenido, obtenerAceptado(solicitud.copiarContenidoRespaldo(0)));
             assertArrayEquals(firma, obtenerAceptado(solicitud.copiarFirma()));
         }
+    }
+
+    @Test
+    public void copiarContenidoRespaldo_identificadorPropio_devuelveCopia() throws NoSuchAlgorithmException {
+        try (OrdenFirmada evidencia = crearSolicitud()) {
+            UUID identificador = UUID.fromString(ANEXO);
+            byte[] copia = obtenerAceptado(evidencia.copiarContenidoRespaldo(identificador));
+            assertArrayEquals(contenido, copia);
+            Arrays.fill(copia, (byte) 0);
+            assertArrayEquals(contenido, obtenerAceptado(evidencia.copiarContenidoRespaldo(identificador)));
+        }
+    }
+
+    @Test
+    public void copiarContenidoRespaldo_identificadorAjeno_rechaza() throws NoSuchAlgorithmException {
+        try (OrdenFirmada evidencia = crearSolicitud()) {
+            assertEquals(Estado.RECHAZADO, evidencia.copiarContenidoRespaldo(UUID.fromString(SEGUNDO_ANEXO))
+                    .obtenerEstado());
+        }
+    }
+
+    @Test
+    public void copiarContenidoRespaldo_identificadorNulo_rechaza() throws NoSuchAlgorithmException {
+        try (OrdenFirmada evidencia = crearSolicitud()) {
+            assertEquals(Estado.RECHAZADO, evidencia.copiarContenidoRespaldo((UUID) null).obtenerEstado());
+        }
+    }
+
+    @Test
+    public void copiarContenidoRespaldo_identificadorConEvidenciaCerrada_rechaza() throws NoSuchAlgorithmException {
+        OrdenFirmada evidencia = crearSolicitud();
+        evidencia.close();
+        assertEquals(Estado.RECHAZADO, evidencia.copiarContenidoRespaldo(UUID.fromString(ANEXO)).obtenerEstado());
     }
 
     @Test

@@ -26,6 +26,7 @@ public final class RespuestaTransporte implements AutoCloseable {
     private final String identificadorVerificacion;
     private final long venceUtc;
     private final CredencialLecturaUnica tokenSesion;
+    private RespuestaConsultaOrden consultaOrden;
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token) {
@@ -34,7 +35,13 @@ public final class RespuestaTransporte implements AutoCloseable {
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token, UUID identificadorOrden) {
+        this(codigo, identificadorVerificacion, venceUtc, token, identificadorOrden, null);
+    }
+
+    private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
+            char[] token, UUID identificadorOrden, RespuestaConsultaOrden consultaOrden) {
         this.codigo = codigo;
+        this.consultaOrden = consultaOrden;
         this.identificadorOrden = identificadorOrden;
         this.identificadorVerificacion = identificadorVerificacion;
         this.venceUtc = venceUtc;
@@ -47,6 +54,15 @@ public final class RespuestaTransporte implements AutoCloseable {
 
     public CodigoRespuesta obtenerCodigo() {
         return codigo;
+    }
+
+    /** La respuesta conserva la propiedad del contenido consultado hasta close. */
+    public ResultadoOperacion<RespuestaConsultaOrden> obtenerConsultaOrden() {
+        ResultadoOperacion<RespuestaConsultaOrden> consulta = ResultadoOperacion.rechazado();
+        if (consultaOrden != null) {
+            consulta = ResultadoOperacion.aceptado(consultaOrden);
+        }
+        return consulta;
     }
 
     public ResultadoOperacion<UUID> obtenerIdentificadorOrden() {
@@ -86,6 +102,10 @@ public final class RespuestaTransporte implements AutoCloseable {
     public void close() {
         if (tokenSesion != null) {
             tokenSesion.close();
+        }
+        if (consultaOrden != null) {
+            consultaOrden.close();
+            consultaOrden = null;
         }
     }
 
@@ -132,28 +152,44 @@ public final class RespuestaTransporte implements AutoCloseable {
         return (crearInicio(solicitud) + "\"orderId\":\"" + orden + "\"}}").getBytes(StandardCharsets.US_ASCII);
     }
 
-    private static String crearInicio(SolicitudTransporte solicitud) {
+    static String crearInicio(SolicitudTransporte solicitud) {
         return "{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
                 + "\",\"code\":\"OK\",\"payload\":{";
     }
 
-    /** Formato cerrado y orden canonico de respuesta v1; no acepta campos extra ni respuestas de otra accion. */
+    /** Formato cerrado y correlacionado; solo una descarga validada permite un cuerpo mayor. */
     public static ResultadoOperacion<RespuestaTransporte> interpretar(byte[] respuesta, SolicitudTransporte solicitud) {
         ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
-        if (solicitud != null && respuesta != null && respuesta.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL) {
+        if (solicitud != null && respuesta != null && respuesta.length <= solicitud.obtenerLimiteRespuesta()) {
             interpretada = interpretarRechazo(respuesta, solicitud);
-            if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT
-                    && Arrays.equals(respuesta, crearCierreSesion(solicitud))) {
-                interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0, null));
-            } else if (!interpretada.esAceptado() && permiteRespuestaConPayload(solicitud.obtenerAccion())) {
-                ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
-                if (lectura.esAceptado()) {
-                    char[] caracteres = lectura.obtenerValor();
-                    try {
-                        interpretada = interpretarExito(caracteres, solicitud);
-                    } finally {
-                        Arrays.fill(caracteres, '\0');
-                    }
+            if (!interpretada.esAceptado()) {
+                interpretada = interpretarAceptacion(respuesta, solicitud);
+            }
+        }
+        return interpretada;
+    }
+
+    private static ResultadoOperacion<RespuestaTransporte> interpretarAceptacion(byte[] respuesta,
+            SolicitudTransporte solicitud) {
+        ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
+        if (solicitud.obtenerAccion() == AccionProtocolo.LOGOUT
+                && Arrays.equals(respuesta, crearCierreSesion(solicitud))) {
+            interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0, null));
+        } else if (solicitud.obtenerAccion().esConsultaOrden()) {
+            ResultadoOperacion<RespuestaConsultaOrden> consulta = RespuestaConsultaOrden.interpretar(respuesta,
+                    solicitud);
+            if (consulta.esAceptado()) {
+                interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
+                        null, null, consulta.obtenerValor()));
+            }
+        } else if (permiteRespuestaConPayload(solicitud.obtenerAccion())) {
+            ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
+            if (lectura.esAceptado()) {
+                char[] caracteres = lectura.obtenerValor();
+                try {
+                    interpretada = interpretarExito(caracteres, solicitud);
+                } finally {
+                    Arrays.fill(caracteres, '\0');
                 }
             }
         }

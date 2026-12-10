@@ -31,7 +31,6 @@ public final class ConexionProxy {
     private final TransporteTls transporte;
     private final InetSocketAddress destino;
     private final CodificadorTramas solicitudes = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE);
-    private final CodificadorTramas respuestas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
     public ConexionProxy(TransporteTls transporte, InetSocketAddress destino) {
         this.transporte = transporte;
@@ -108,6 +107,7 @@ public final class ConexionProxy {
     private ResultadoOperacion<RespuestaTransporte> leerRespuesta(SSLSocket proxy, SolicitudTransporte solicitud)
             throws IOException {
         ResultadoOperacion<RespuestaTransporte> respuesta = ResultadoOperacion.rechazado();
+        CodificadorTramas respuestas = new CodificadorTramas(solicitud.obtenerLimiteRespuesta());
         try (ResultadoLecturaTrama trama = respuestas.leerTrama(proxy.getInputStream())) {
             ResultadoOperacion<byte[]> contenido = trama.extraerContenido();
             if (contenido.esAceptado()) {

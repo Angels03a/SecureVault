@@ -34,8 +34,6 @@ final class ReenviadorSolicitudes {
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE);
     private final CodificadorTramas codificadorSolicitudesM2m =
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
-    private final CodificadorTramas codificadorRespuestas =
-            new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
     ReenviadorSolicitudes(TransporteTls transporte, InetSocketAddress direccionCore, AutenticadorM2m autenticador) {
         this.transporte = transporte;
@@ -69,6 +67,7 @@ final class ReenviadorSolicitudes {
             byte[] cuerpoJson, SolicitudTransporte solicitud) throws IOException, GeneralSecurityException {
         boolean esProcesada;
         if (!solicitud.obtenerAccion().requiereToken() && !cuotaAcceso.admitir(conexion.getInetAddress())) {
+            CodificadorTramas codificadorRespuestas = new CodificadorTramas(solicitud.obtenerLimiteRespuesta());
             esProcesada = codificadorRespuestas.escribirTrama(conexion.getOutputStream(),
                     solicitud.crearRespuestaRechazo(CodigoRespuesta.RATE_LIMITED));
         } else {
@@ -101,6 +100,7 @@ final class ReenviadorSolicitudes {
     private boolean entregarRespuesta(SSLSocket conexionCore, SSLSocket conexion, SolicitudTransporte solicitud)
             throws IOException {
         boolean esProcesada = false;
+        CodificadorTramas codificadorRespuestas = new CodificadorTramas(solicitud.obtenerLimiteRespuesta());
         try (ResultadoLecturaTrama trama = codificadorRespuestas.leerTrama(conexionCore.getInputStream())) {
             ResultadoOperacion<byte[]> contenido = trama.extraerContenido();
             if (contenido.esAceptado()) {

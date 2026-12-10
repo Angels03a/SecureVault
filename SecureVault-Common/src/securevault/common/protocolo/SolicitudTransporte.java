@@ -8,10 +8,16 @@ import java.util.UUID;
 public final class SolicitudTransporte {
     private final UUID identificadorSolicitud;
     private final AccionProtocolo accion;
+    private final ConsultaOrden consultaOrden;
 
     SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion) {
+        this(identificadorSolicitud, accion, null);
+    }
+
+    SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion, ConsultaOrden consultaOrden) {
         this.identificadorSolicitud = identificadorSolicitud;
         this.accion = accion;
+        this.consultaOrden = consultaOrden;
     }
 
     public static ResultadoOperacion<SolicitudTransporte> interpretar(byte[] cuerpoJson) {
@@ -38,6 +44,33 @@ public final class SolicitudTransporte {
 
     public AccionProtocolo obtenerAccion() {
         return accion;
+    }
+
+    public ResultadoOperacion<ConsultaOrden> obtenerConsultaOrden() {
+        ResultadoOperacion<ConsultaOrden> consulta = ResultadoOperacion.rechazado();
+        if (consultaOrden != null) {
+            consulta = ResultadoOperacion.aceptado(consultaOrden);
+        }
+        return consulta;
+    }
+
+    /** Correlaciona metadatos y recurso tipado antes de despachar al servicio de autorizacion. */
+    public boolean coincideCon(SolicitudTransporte otra) {
+        boolean coincide = otra != null && identificadorSolicitud != null && accion != null
+                && identificadorSolicitud.equals(otra.identificadorSolicitud) && accion == otra.accion;
+        if (coincide && accion.esConsultaOrden()) {
+            coincide = consultaOrden != null && consultaOrden.coincideCon(otra.consultaOrden);
+        }
+        return coincide;
+    }
+
+    /** Solo una descarga individual validada permite una trama de respuesta mayor. */
+    public int obtenerLimiteRespuesta() {
+        int limite = LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL;
+        if (consultaOrden != null && consultaOrden.esDescarga()) {
+            limite = LimitesProtocolo.MAX_BYTES_RESPUESTA_RESPALDO;
+        }
+        return limite;
     }
 
     /** Denegacion por defecto para operaciones que aun no estan habilitadas. */

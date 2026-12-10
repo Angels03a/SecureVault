@@ -31,15 +31,18 @@ try {
     $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     foreach ($ruta in @('tests\securevault\common\protocolo\PruebasCreacionOrdenJson.java',
+        'tests\securevault\common\protocolo\PruebasConsultaOrdenJson.java',
         'tests\securevault\core\seguridad\PruebasSesionFinanciera.java',
-        'tests\securevault\core\persistencia\PruebasCreacionOrdenJdbc.java')) {
+        'tests\securevault\core\persistencia\PruebasCreacionOrdenJdbc.java',
+        'tests\securevault\core\persistencia\PruebasResultadoAutorizacion.java')) {
         $sources += Join-Path $root $ruta
     }
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de finanzas.' }
     $fallaron = @()
     & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore `
-        securevault.common.protocolo.PruebasCreacionOrdenJson securevault.core.seguridad.PruebasSesionFinanciera
+        securevault.common.protocolo.PruebasCreacionOrdenJson securevault.core.seguridad.PruebasSesionFinanciera `
+        securevault.common.protocolo.PruebasConsultaOrdenJson securevault.core.persistencia.PruebasResultadoAutorizacion
     if ($LASTEXITCODE -ne 0) { $fallaron += 'protocolo y sesion' }
     if ($ConMysql) {
         & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore `

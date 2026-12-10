@@ -1,6 +1,11 @@
 package securevault.common.protocolo;
 
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.List;
+import securevault.common.dominio.EstadoFirmaConsultada;
+import securevault.common.dominio.OrdenCanonica;
 import java.util.Arrays;
 import securevault.common.dominio.OrdenFirmada;
 import securevault.common.dominio.RespaldoCanonico;
@@ -36,6 +41,21 @@ final class AnalizadorJson {
     private char[] contrasena;
     private char[] codigoTotp;
     private CargaOrdenJson cargaOrden;
+    private int inicioPayload;
+    private boolean esLecturaConsulta;
+    private String cursorConsulta;
+    private UUID ordenConsulta;
+    private UUID respaldoConsulta;
+    private ConsultaOrden consultaRespuesta;
+    private boolean esCodigoOk;
+    private List<UUID> paginaRespuesta;
+    private UUID ordenRespuesta;
+    private UUID respaldoRespuesta;
+    private EstadoFirmaConsultada estadoFirmaRespuesta;
+    private byte[] canonicaRespuesta;
+    private byte[] firmaRespuesta;
+    private byte[] contenidoRespuesta;
+    private byte[] hashRespuesta;
 
     AnalizadorJson(char[] entrada) {
         this.entrada = entrada;
@@ -47,9 +67,75 @@ final class AnalizadorJson {
         ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
         if (esValido && posicion == entrada.length && tieneVersion && identificador != null
                 && accion != null && tienePayload && tieneToken == accion.requiereToken()) {
-            solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion));
+            if (accion.esConsultaOrden()) {
+                solicitud = interpretarConsulta();
+            } else {
+                solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion));
+            }
         }
         return solicitud;
+    }
+
+    private ResultadoOperacion<SolicitudTransporte> interpretarConsulta() {
+        // Releer solo el payload ya validado: el orden de campos de la raiz no altera el esquema.
+        posicion = inicioPayload;
+        esLecturaConsulta = true;
+        leerObjeto(2);
+        ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
+        if (esValido) {
+            ResultadoOperacion<ConsultaOrden> consulta = construirConsulta();
+            if (consulta.esAceptado()) {
+                solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion,
+                        consulta.obtenerValor()));
+            }
+        }
+        return solicitud;
+    }
+
+    private ResultadoOperacion<ConsultaOrden> construirConsulta() {
+        ResultadoOperacion<ConsultaOrden> consulta = ResultadoOperacion.rechazado();
+        if (accion == AccionProtocolo.LIST_PENDING && ordenConsulta == null && respaldoConsulta == null) {
+            String cursor = "";
+            if (cursorConsulta != null) {
+                cursor = cursorConsulta;
+            }
+            consulta = ConsultaOrden.crearListado(cursor);
+        } else if (accion == AccionProtocolo.GET_ORDER && cursorConsulta == null && ordenConsulta != null) {
+            if (respaldoConsulta == null) {
+                consulta = ConsultaOrden.crearDetalle(ordenConsulta);
+            } else {
+                consulta = ConsultaOrden.crearDescarga(ordenConsulta, respaldoConsulta);
+            }
+        }
+        return consulta;
+    }
+
+    private void leerCampoConsulta(String nombre) {
+        switch (nombre) {
+            case "cursor":
+                cursorConsulta = leerCadena(36);
+                break;
+            case "orderId":
+                ordenConsulta = leerUuid();
+                break;
+            case "attachmentId":
+                respaldoConsulta = leerUuid();
+                break;
+            default:
+                esValido = false;
+                break;
+        }
+    }
+
+    private UUID leerUuid() {
+        String texto = leerCadena(36);
+        UUID valor = null;
+        if (esValido && FORMATO_UUID.matcher(texto).matches()) {
+            valor = UUID.fromString(texto);
+        } else {
+            esValido = false;
+        }
+        return valor;
     }
 
     ResultadoOperacion<SolicitudAutenticacion> interpretarAutenticacion() {
@@ -104,6 +190,159 @@ final class AnalizadorJson {
             cargaOrden = null;
         }
         return solicitud;
+    }
+
+    ResultadoOperacion<RespuestaConsultaOrden> interpretarRespuestaConsulta(SolicitudTransporte solicitud) {
+        ResultadoOperacion<RespuestaConsultaOrden> respuesta = ResultadoOperacion.rechazado();
+        if (solicitud.obtenerConsultaOrden().esAceptado()) {
+            consultaRespuesta = solicitud.obtenerConsultaOrden().obtenerValor();
+            try {
+                leerObjeto(1);
+                omitirEspacios();
+                if (esValido && posicion == entrada.length && tieneVersion && tienePayload && esCodigoOk
+                        && solicitud.obtenerIdentificadorSolicitud().equals(identificador)) {
+                    respuesta = construirRespuestaConsulta();
+                }
+            } finally {
+                RespuestaConsultaOrden.limpiar(canonicaRespuesta);
+                RespuestaConsultaOrden.limpiar(firmaRespuesta);
+                RespuestaConsultaOrden.limpiar(contenidoRespuesta);
+                RespuestaConsultaOrden.limpiar(hashRespuesta);
+            }
+        }
+        return respuesta;
+    }
+
+    private ResultadoOperacion<RespuestaConsultaOrden> construirRespuestaConsulta() {
+        ResultadoOperacion<RespuestaConsultaOrden> respuesta = ResultadoOperacion.rechazado();
+        if (consultaRespuesta.obtenerAccion() == AccionProtocolo.LIST_PENDING) {
+            respuesta = RespuestaConsultaOrden.crearPagina(consultaRespuesta, paginaRespuesta);
+        } else if (consultaRespuesta.obtenerOrden().obtenerValor().equals(ordenRespuesta)) {
+            if (consultaRespuesta.esDescarga()) {
+                respuesta = construirRespuestaDescarga();
+            } else {
+                respuesta = construirRespuestaDetalle();
+            }
+        }
+        return respuesta;
+    }
+
+    private ResultadoOperacion<RespuestaConsultaOrden> construirRespuestaDetalle() {
+        ResultadoOperacion<RespuestaConsultaOrden> respuesta = ResultadoOperacion.rechazado();
+        ResultadoOperacion<OrdenCanonica> detalle = OrdenCanonica.interpretar(canonicaRespuesta);
+        if (detalle.esAceptado() && ordenRespuesta.toString().equals(
+                detalle.obtenerValor().obtenerIdentificadorOrden())) {
+            respuesta = RespuestaConsultaOrden.crearDetalle(detalle.obtenerValor(), firmaRespuesta,
+                    estadoFirmaRespuesta);
+        }
+        return respuesta;
+    }
+
+    private ResultadoOperacion<RespuestaConsultaOrden> construirRespuestaDescarga() {
+        ResultadoOperacion<RespuestaConsultaOrden> respuesta = ResultadoOperacion.rechazado();
+        if (consultaRespuesta.obtenerRespaldo().obtenerValor().equals(respaldoRespuesta)
+                && contenidoRespuesta != null && hashRespuesta != null && hashRespuesta.length == 32) {
+            try {
+                byte[] hashCalculado = MessageDigest.getInstance("SHA-256").digest(contenidoRespuesta);
+                if (MessageDigest.isEqual(hashRespuesta, hashCalculado)) {
+                    respuesta = RespuestaConsultaOrden.crearDescarga(consultaRespuesta, contenidoRespuesta,
+                            estadoFirmaRespuesta);
+                }
+            } catch (NoSuchAlgorithmException excepcion) {
+                // SHA-256 es obligatorio en Java SE; conservar la causa para la frontera de diagnostico.
+                throw new IllegalStateException("Proveedor SHA-256 no disponible", excepcion);
+            }
+        }
+        return respuesta;
+    }
+
+    private void leerRaizRespuestaConsulta(String nombre) {
+        switch (nombre) {
+            case "version":
+                exigir('1');
+                tieneVersion = esValido;
+                break;
+            case "requestId":
+                identificador = leerUuid();
+                break;
+            case "code":
+                esCodigoOk = "OK".equals(leerCadena(16));
+                esValido = esValido && esCodigoOk;
+                break;
+            case "payload":
+                leerObjeto(2);
+                tienePayload = esValido;
+                break;
+            default:
+                esValido = false;
+                break;
+        }
+    }
+
+    private void leerCampoRespuestaConsulta(String nombre) {
+        if (consultaRespuesta.obtenerAccion() == AccionProtocolo.LIST_PENDING) {
+            if ("orderIds".equals(nombre)) {
+                leerPaginaRespuesta();
+            } else {
+                esValido = false;
+            }
+        } else if ("orderId".equals(nombre)) {
+            ordenRespuesta = leerUuid();
+        } else if ("signatureStatus".equals(nombre)) {
+            leerEstadoFirma();
+        } else if (consultaRespuesta.esDescarga()) {
+            leerCampoDescarga(nombre);
+        } else {
+            leerCampoDetalle(nombre);
+        }
+    }
+
+    private void leerPaginaRespuesta() {
+        paginaRespuesta = new ArrayList<UUID>();
+        exigir('[');
+        boolean tieneElementos = esValido && !consumir(']');
+        while (esValido && tieneElementos) {
+            esValido = paginaRespuesta.size() < ConsultaOrden.MAX_ORDENES_PAGINA;
+            if (esValido) {
+                paginaRespuesta.add(leerUuid());
+                tieneElementos = esValido && consumir(',');
+                if (!tieneElementos) {
+                    exigir(']');
+                }
+            }
+        }
+    }
+
+    private void leerEstadoFirma() {
+        String texto = leerCadena(32);
+        for (EstadoFirmaConsultada estado : EstadoFirmaConsultada.values()) {
+            if (estado.permiteConsulta() && estado.name().equals(texto)) {
+                estadoFirmaRespuesta = estado;
+            }
+        }
+        esValido = esValido && estadoFirmaRespuesta != null;
+    }
+
+    private void leerCampoDetalle(String nombre) {
+        if ("orderCanonical".equals(nombre)) {
+            canonicaRespuesta = leerBase64(OrdenCanonica.MAX_BYTES_CANONICOS);
+        } else if ("signature".equals(nombre)) {
+            firmaRespuesta = leerBase64(CargaOrdenJson.MAX_BYTES_FIRMA);
+        } else {
+            esValido = false;
+        }
+    }
+
+    private void leerCampoDescarga(String nombre) {
+        if ("attachmentId".equals(nombre)) {
+            respaldoRespuesta = leerUuid();
+        } else if ("content".equals(nombre)) {
+            contenidoRespuesta = leerBase64(RespaldoCanonico.MAX_BYTES);
+        } else if ("sha256".equals(nombre)) {
+            hashRespuesta = leerBase64(32);
+        } else {
+            esValido = false;
+        }
     }
 
     private ResultadoOperacion<SolicitudAutenticacion> construirSolicitudAcceso() {
@@ -169,8 +408,16 @@ final class AnalizadorJson {
     }
 
     private void interpretarCampo(String nombre, int profundidad) {
-        if (profundidad == 1) {
+        if (consultaRespuesta != null) {
+            if (profundidad == 1) {
+                leerRaizRespuestaConsulta(nombre);
+            } else {
+                leerCampoRespuestaConsulta(nombre);
+            }
+        } else if (profundidad == 1) {
             leerCampoRaiz(nombre);
+        } else if (esLecturaConsulta) {
+            leerCampoConsulta(nombre);
         } else if (esLecturaAcceso && profundidad == 2) {
             leerCampoAcceso(nombre);
         } else if (cargaOrden != null) {
@@ -242,12 +489,7 @@ final class AnalizadorJson {
                 tieneVersion = esValido;
                 break;
             case "requestId":
-                String valor = leerCadena(36);
-                if (esValido && FORMATO_UUID.matcher(valor).matches()) {
-                    identificador = UUID.fromString(valor);
-                } else {
-                    esValido = false;
-                }
+                identificador = leerUuid();
                 break;
             case "action":
                 ResultadoOperacion<AccionProtocolo> encontrada = AccionProtocolo.interpretarAccion(leerCadena(64));
@@ -263,6 +505,7 @@ final class AnalizadorJson {
                 esValido = esValido && longitudCadena > 0;
                 break;
             case "payload":
+                inicioPayload = posicion;
                 leerObjeto(2);
                 tienePayload = esValido;
                 break;

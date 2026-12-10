@@ -35,7 +35,7 @@ public final class ServicioAccesoRed {
     private final RegistroClavesFirma registroFinanciero;
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
 
-    private ServicioAccesoRed(ServicioAutenticacion autenticacion, ServicioTokenSesion tokens,
+    ServicioAccesoRed(ServicioAutenticacion autenticacion, ServicioTokenSesion tokens,
             ServicioAutorizacion autorizacion, RegistroClavesFirma registroFinanciero) {
         this.autenticacion = autenticacion;
         this.tokens = tokens;
@@ -85,10 +85,11 @@ public final class ServicioAccesoRed {
         RegistroClavesFirma registro = carga.obtenerValor();
         UUID instalacion = cargarInstalacion();
         ServicioTokenSesion tokens = ServicioTokenSesion.cargarParaRegistro(reloj, registro);
-        ServicioCreacionOrden creacion = new ServicioCreacionOrden(new RepositorioOrdenesJdbc(cifrado),
-                registro, instalacion, reloj);
+        RepositorioOrdenesJdbc ordenes = new RepositorioOrdenesJdbc(cifrado);
+        ServicioCreacionOrden creacion = new ServicioCreacionOrden(ordenes, registro, instalacion, reloj);
+        ServicioConsultaOrden consultas = new ServicioConsultaOrden(ordenes, registro, instalacion, reloj);
         return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens,
-                new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion), registro);
+                new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion, consultas), registro);
     }
 
     private static void verificarEsquemaFinanciero(ConexionesMysql conexiones) throws SQLException {
@@ -176,21 +177,33 @@ public final class ServicioAccesoRed {
     private byte[] responderSolicitudProtegida(SolicitudTransporte transporte, SolicitudSesion solicitud) {
         byte[] respuesta = transporte.crearRespuestaRechazo(CodigoRespuesta.INVALID_REQUEST);
         SolicitudTransporte metadatos = solicitud.obtenerTransporte();
-        if (transporte.obtenerIdentificadorSolicitud().equals(metadatos.obtenerIdentificadorSolicitud())
-                && transporte.obtenerAccion() == metadatos.obtenerAccion()) {
-            CodigoRespuesta codigo = autorizacion.procesar(solicitud);
-            if (!codigo.esExitoso()) {
-                respuesta = transporte.crearRespuestaRechazo(codigo);
-            } else if (transporte.obtenerAccion() == AccionProtocolo.LOGOUT) {
-                respuesta = RespuestaTransporte.crearCierreSesion(transporte);
-            } else if (transporte.obtenerAccion() == AccionProtocolo.CREATE_ORDER
-                    && solicitud.obtenerOrdenFirmada().esAceptado()) {
-                String orden = solicitud.obtenerOrdenFirmada().obtenerValor().obtenerOrden()
-                        .obtenerIdentificadorOrden();
-                respuesta = RespuestaTransporte.crearOrdenConfirmada(transporte, UUID.fromString(orden));
-            } else {
-                respuesta = transporte.crearRespuestaNoDisponible();
+        if (transporte.coincideCon(metadatos)) {
+            try (ResultadoAutorizacion resultado = autorizacion.procesarConfirmado(solicitud)) {
+                respuesta = codificarConfirmada(metadatos, solicitud, resultado);
             }
+        }
+        return respuesta;
+    }
+
+    private byte[] codificarConfirmada(SolicitudTransporte transporte, SolicitudSesion solicitud,
+            ResultadoAutorizacion resultado) {
+        CodigoRespuesta codigo = resultado.obtenerCodigo();
+        byte[] respuesta = transporte.crearRespuestaNoDisponible();
+        if (!codigo.esExitoso()) {
+            respuesta = transporte.crearRespuestaRechazo(codigo);
+        } else if (transporte.obtenerAccion().esConsultaOrden()) {
+            ResultadoOperacion<byte[]> consulta = resultado.transferirConsulta();
+            if (!consulta.esAceptado()) {
+                throw new IllegalStateException("Consulta confirmada sin respuesta");
+            }
+            respuesta = consulta.obtenerValor();
+        } else if (transporte.obtenerAccion() == AccionProtocolo.LOGOUT) {
+            respuesta = RespuestaTransporte.crearCierreSesion(transporte);
+        } else if (transporte.obtenerAccion() == AccionProtocolo.CREATE_ORDER
+                && solicitud.obtenerOrdenFirmada().esAceptado()) {
+            String orden = solicitud.obtenerOrdenFirmada().obtenerValor().obtenerOrden()
+                    .obtenerIdentificadorOrden();
+            respuesta = RespuestaTransporte.crearOrdenConfirmada(transporte, UUID.fromString(orden));
         }
         return respuesta;
     }

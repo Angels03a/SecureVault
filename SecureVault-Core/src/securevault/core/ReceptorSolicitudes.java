@@ -20,8 +20,6 @@ final class ReceptorSolicitudes {
     private final ResultadoOperacion<ServicioAccesoRed> acceso;
     private final CodificadorTramas codificadorSolicitudesM2m =
             new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
-    private final CodificadorTramas codificadorRespuestas =
-            new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_CONTROL);
 
     ReceptorSolicitudes(AutenticadorM2m autenticador, RegistroNonces registroNonces,
             ResultadoOperacion<ServicioAccesoRed> acceso) {
@@ -55,6 +53,8 @@ final class ReceptorSolicitudes {
             if (solicitud.esAceptado()) {
                 byte[] respuesta = crearRespuesta(solicitud.obtenerValor(), cuerpoJson);
                 try {
+                    CodificadorTramas codificadorRespuestas = new CodificadorTramas(
+                            solicitud.obtenerValor().obtenerLimiteRespuesta());
                     esProcesada = codificadorRespuestas.escribirTrama(conexion.getOutputStream(), respuesta);
                 } finally {
                     Arrays.fill(respuesta, (byte) 0);

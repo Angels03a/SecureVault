@@ -3,6 +3,7 @@ package securevault.core.seguridad;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -30,6 +31,7 @@ import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.common.seguridad.ClavePublicaFirma;
 import securevault.common.seguridad.FirmaDigital;
 import securevault.common.seguridad.ManifiestoClavesFirma;
+import securevault.common.dominio.EstadoFirmaConsultada;
 
 public final class PruebasVerificadorOrdenFirmada {
     private static final UUID INSTALACION = UUID.fromString("00000000-0000-4000-8000-000000000001");
@@ -192,6 +194,78 @@ public final class PruebasVerificadorOrdenFirmada {
     public void verificar_solicitudNula_rechaza() throws IOException, GeneralSecurityException {
         VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
         assertEquals(Estado.RECHAZADO, verificador.verificar(identidad, null).obtenerEstado());
+    }
+
+    @Test
+    public void verificarConsulta_claveNoRevocada_validaMatematicamente() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador)) {
+            assertEquals(EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE, verificador.verificarConsulta(evidencia));
+        }
+    }
+
+    @Test
+    public void verificarConsulta_claveRevocada_indeterminada() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, AHORA);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador)) {
+            assertEquals(EstadoFirmaConsultada.INDETERMINADA, verificador.verificarConsulta(evidencia));
+        }
+    }
+
+    @Test
+    public void verificarConsulta_claveVencida_soloValidezMatematica() throws IOException, GeneralSecurityException {
+        reloj = Clock.fixed(Instant.ofEpochSecond(AHORA + 1000), ZoneOffset.UTC);
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador)) {
+            assertEquals(EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE, verificador.verificarConsulta(evidencia));
+            assertEquals(Estado.RECHAZADO, verificador.verificar(identidad, evidencia).obtenerEstado());
+        }
+    }
+
+    @Test
+    public void verificarConsulta_firmaAjena_invalida() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, ajeno)) {
+            assertEquals(EstadoFirmaConsultada.INVALIDA, verificador.verificarConsulta(evidencia));
+        }
+    }
+
+    @Test
+    public void verificarConsulta_claveDeOtroTitular_invalida() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(AJENO, 0);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador)) {
+            assertEquals(EstadoFirmaConsultada.INVALIDA, verificador.verificarConsulta(evidencia));
+        }
+    }
+
+    @Test
+    public void verificarConsulta_claveDesconocida_invalida() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, "otra-clave", operador)) {
+            assertEquals(EstadoFirmaConsultada.INVALIDA, verificador.verificarConsulta(evidencia));
+        }
+    }
+
+    @Test
+    public void verificarConsulta_evidenciaCerrada_invalida() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador);
+        evidencia.close();
+        assertEquals(EstadoFirmaConsultada.INVALIDA, verificador.verificarConsulta(evidencia));
+    }
+
+    @Test
+    public void verificarConsulta_anclaAlterada_propagaFallo() throws IOException, GeneralSecurityException {
+        VerificadorOrdenFirmada verificador = crearVerificador(OPERADOR, 0);
+        Files.write(directorio.getRoot().toPath().resolve("ancla.bin"), new byte[] {0});
+        try (OrdenFirmada evidencia = crearSolicitud(OPERADOR, CLAVE, operador)) {
+            try {
+                verificador.verificarConsulta(evidencia);
+                fail("El registro alterado no puede acreditar evidencia");
+            } catch (GeneralSecurityException excepcion) {
+                assertEquals("Registro de claves cambio; reinicio requerido", excepcion.getMessage());
+            }
+        }
     }
 
     private VerificadorOrdenFirmada crearVerificador(UUID titular, long revocada)

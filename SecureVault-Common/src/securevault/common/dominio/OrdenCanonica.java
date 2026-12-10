@@ -15,6 +15,7 @@ import securevault.common.protocolo.ResultadoOperacion;
 
 /** Representacion inmutable SV-ORDER-v1. La identidad y la clave deben autenticarse en Core. */
 public final class OrdenCanonica {
+    public static final int MAX_BYTES_CANONICOS = 8192;
     private final String identificadorOrden;
     private final String identificadorOperador;
     private final String identificadorClaveOperador;
@@ -82,6 +83,15 @@ public final class OrdenCanonica {
         return validos;
     }
 
+    /** Lee metadatos firmados del detalle; no acredita firma ni posesion del contenido de los respaldos. */
+    public static ResultadoOperacion<OrdenCanonica> interpretar(byte[] contenido) {
+        ResultadoOperacion<OrdenCanonica> orden = ResultadoOperacion.rechazado();
+        if (contenido != null && contenido.length > 0 && contenido.length <= MAX_BYTES_CANONICOS) {
+            orden = new LectorOrdenCanonica(contenido).interpretar();
+        }
+        return orden;
+    }
+
     public byte[] obtenerBytesCanonicos() throws IOException {
         ByteArrayOutputStream bytesCanonicos = new ByteArrayOutputStream();
         try (DataOutputStream salida = new DataOutputStream(bytesCanonicos)) {
@@ -104,6 +114,10 @@ public final class OrdenCanonica {
 
     public String obtenerMontoCanonico() {
         return monto.obtenerTextoCanonico();
+    }
+
+    public String obtenerMoneda() {
+        return moneda;
     }
 
     public String obtenerBeneficiario() {

@@ -75,6 +75,20 @@ public final class SolicitudSesion implements AutoCloseable {
 
     /** Consume el token transferido; el llamador conserva la responsabilidad de limpiar la trama. */
     public static ResultadoOperacion<byte[]> crearLogout(UUID solicitud, CredencialLecturaUnica token) {
+        return crearSolicitudProtegida(new SolicitudTransporte(solicitud, AccionProtocolo.LOGOUT), token);
+    }
+
+    public static ResultadoOperacion<byte[]> crearConsulta(UUID solicitud, ConsultaOrden consulta,
+            CredencialLecturaUnica token) {
+        SolicitudTransporte transporte = null;
+        if (consulta != null) {
+            transporte = new SolicitudTransporte(solicitud, consulta.obtenerAccion(), consulta);
+        }
+        return crearSolicitudProtegida(transporte, token);
+    }
+
+    private static ResultadoOperacion<byte[]> crearSolicitudProtegida(SolicitudTransporte solicitud,
+            CredencialLecturaUnica token) {
         ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
         if (token != null) {
             try (CredencialLecturaUnica lecturaUnica = token) {
@@ -82,9 +96,10 @@ public final class SolicitudSesion implements AutoCloseable {
                 if (lectura.esAceptado()) {
                     char[] caracteres = lectura.obtenerValor();
                     try {
-                        if (solicitud != null && caracteres.length <= LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION
+                        if (solicitud != null && solicitud.obtenerIdentificadorSolicitud() != null
+                                && caracteres.length <= LimitesProtocolo.MAX_CARACTERES_TOKEN_SESION
                                 && FORMATO_TOKEN.matcher(CharBuffer.wrap(caracteres)).matches()) {
-                            trama = ResultadoOperacion.aceptado(codificarLogout(solicitud, caracteres));
+                            trama = ResultadoOperacion.aceptado(codificarProtegida(solicitud, caracteres));
                         }
                     } finally {
                         Arrays.fill(caracteres, '\0');
@@ -95,10 +110,16 @@ public final class SolicitudSesion implements AutoCloseable {
         return trama;
     }
 
-    private static byte[] codificarLogout(UUID solicitud, char[] token) {
-        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud
-                + "\",\"action\":\"LOGOUT\",\"token\":\"").getBytes(StandardCharsets.US_ASCII);
-        byte[] sufijo = "\",\"payload\":{}}".getBytes(StandardCharsets.US_ASCII);
+    private static byte[] codificarProtegida(SolicitudTransporte solicitud, char[] token) {
+        byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
+                + "\",\"action\":\"" + solicitud.obtenerAccion().name() + "\",\"token\":\"")
+                .getBytes(StandardCharsets.US_ASCII);
+        String payload = "{}";
+        ResultadoOperacion<ConsultaOrden> consulta = solicitud.obtenerConsultaOrden();
+        if (consulta.esAceptado()) {
+            payload = consulta.obtenerValor().codificarPayload();
+        }
+        byte[] sufijo = ("\",\"payload\":" + payload + "}").getBytes(StandardCharsets.US_ASCII);
         byte[] trama = new byte[prefijo.length + token.length + sufijo.length];
         System.arraycopy(prefijo, 0, trama, 0, prefijo.length);
         for (int indice = 0; indice < token.length; indice++) {
