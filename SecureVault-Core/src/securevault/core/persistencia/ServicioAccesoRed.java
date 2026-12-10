@@ -13,7 +13,7 @@ import java.util.logging.Logger;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.RespuestaTransporte;
@@ -21,7 +21,7 @@ import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudAutenticacion;
 import securevault.common.protocolo.SolicitudSesion;
 import securevault.common.protocolo.SolicitudTransporte;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.transporte.DiagnosticoFallo;
 import securevault.core.seguridad.CifradoReposo;
 import securevault.core.seguridad.RegistroClavesFirma;
 import securevault.core.seguridad.ServicioTokenSesion;
@@ -49,8 +49,15 @@ public final class ServicioAccesoRed {
         boolean esAccesoActivo = leerActivacion("SV_AUTH_ENABLED");
         boolean esFinanzaActiva = leerActivacion("SV_FINANCE_ENABLED");
         ResultadoOperacion<ServicioAccesoRed> servicio = ResultadoOperacion.rechazado();
+        boolean esAuditoriaActiva = leerActivacion("SV_AUDIT_ENABLED");
+        if (leerActivacion("SV_CHECKPOINT_ENABLED") && !esAuditoriaActiva) {
+            throw new ExcepcionConfiguracionInvalida("El checkpoint requiere auditoria habilitada");
+        }
+        if (esAuditoriaActiva && !esFinanzaActiva) {
+            throw new ExcepcionConfiguracionInvalida("La auditoria requiere el registro financiero habilitado");
+        }
         if (esFinanzaActiva && !esAccesoActivo) {
-            throw new ConfiguracionInvalidaException("Las ordenes requieren autenticacion humana");
+            throw new ExcepcionConfiguracionInvalida("Las ordenes requieren autenticacion humana");
         }
         if (esAccesoActivo) {
             Clock reloj = Clock.systemUTC();
@@ -70,7 +77,7 @@ public final class ServicioAccesoRed {
     private static boolean leerActivacion(String nombre) {
         String activacion = System.getenv(nombre);
         if (activacion != null && !"false".equals(activacion) && !"true".equals(activacion)) {
-            throw new ConfiguracionInvalidaException(nombre + " debe ser true o false");
+            throw new ExcepcionConfiguracionInvalida(nombre + " debe ser true o false");
         }
         return "true".equals(activacion);
     }
@@ -79,19 +86,29 @@ public final class ServicioAccesoRed {
             throws IOException, GeneralSecurityException, SQLException {
         ResultadoOperacion<RegistroClavesFirma> carga = RegistroClavesFirma.cargarConfigurado();
         if (!carga.esAceptado()) {
-            throw new ConfiguracionInvalidaException("Registro financiero de claves no autenticado");
+            throw new ExcepcionConfiguracionInvalida("Registro financiero de claves no autenticado");
         }
         verificarEsquemaFinanciero(conexiones);
         RegistroClavesFirma registro = carga.obtenerValor();
         UUID instalacion = cargarInstalacion();
         ServicioTokenSesion tokens = ServicioTokenSesion.cargarParaRegistro(reloj, registro);
         RepositorioOrdenesJdbc ordenes = new RepositorioOrdenesJdbc(cifrado);
-        ServicioCreacionOrden creacion = new ServicioCreacionOrden(ordenes, registro, instalacion, reloj);
-        ServicioConsultaOrden consultas = new ServicioConsultaOrden(ordenes, registro, instalacion, reloj);
-        ServicioResolucionOrden resoluciones = new ServicioResolucionOrden(ordenes, cifrado, registro,
-                instalacion, reloj);
-        return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens,
-                new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion, consultas, resoluciones),
+        AnclajeBitacora anclaje = null;
+        if (leerActivacion("SV_CHECKPOINT_ENABLED")) {
+            anclaje = AnclajeBitacora.cargar(instalacion, reloj);
+        }
+        BitacoraSeguridadJdbc bitacora = new BitacoraSeguridadJdbc(instalacion, anclaje);
+        ServicioCreacionOrden creacion = new ServicioCreacionOrden(ordenes, registro, bitacora, reloj);
+        ServicioConsultaOrden consultas = new ServicioConsultaOrden(ordenes, registro, bitacora, reloj);
+        ServicioResolucionOrden resoluciones = new ServicioResolucionOrden(ordenes, cifrado, registro, bitacora, reloj);
+        ServicioAuditoria auditoria = null;
+        if (leerActivacion("SV_AUDIT_ENABLED")) {
+            auditoria = new ServicioAuditoria(instalacion, reloj,
+                    new VerificadorEvidenciaAuditoria(ordenes, cifrado, registro, reloj), anclaje);
+        }
+        return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, bitacora, reloj), tokens,
+                new ServicioAutorizacion(conexiones, tokens, bitacora, reloj, creacion, consultas, resoluciones,
+                        auditoria),
                 registro);
     }
 
@@ -116,14 +133,14 @@ public final class ServicioAccesoRed {
         }
     }
 
-    public boolean estaHabilitadaCreacion() {
+    public boolean estanHabilitadasFinanzas() {
         return registroFinanciero != null;
     }
 
     private static UUID cargarInstalacion() {
         String identificador = ConfiguracionEntorno.obtenerValorObligatorio("SV_INSTALLATION_ID");
         if (!identificador.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
-            throw new ConfiguracionInvalidaException("Identificador de instalacion invalido");
+            throw new ExcepcionConfiguracionInvalida("Identificador de instalacion invalido");
         }
         return UUID.fromString(identificador);
     }
@@ -171,7 +188,7 @@ public final class ServicioAccesoRed {
         byte[] respuesta = transporte.crearRespuestaRechazo(CodigoRespuesta.INVALID_REQUEST);
         try {
             ResultadoOperacion<SolicitudSesion> interpretada;
-            if (estaHabilitadaCreacion() && transporte.obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
+            if (estanHabilitadasFinanzas() && transporte.obtenerAccion() == AccionProtocolo.CREATE_ORDER) {
                 interpretada = SolicitudSesion.interpretarCreacionOrden(cuerpo);
             } else {
                 interpretada = SolicitudSesion.interpretar(cuerpo);
@@ -206,7 +223,8 @@ public final class ServicioAccesoRed {
         if (!codigo.esExitoso()) {
             respuesta = transporte.crearRespuestaRechazo(codigo);
         } else if (transporte.obtenerAccion().esConsultaOrden()
-                || transporte.obtenerAccion() == AccionProtocolo.DECISION_CHALLENGE) {
+                || transporte.obtenerAccion() == AccionProtocolo.DECISION_CHALLENGE
+                || transporte.obtenerAccion() == AccionProtocolo.AUDIT) {
             ResultadoOperacion<byte[]> consulta = resultado.transferirRespuesta();
             if (!consulta.esAceptado()) {
                 throw new IllegalStateException("Operacion confirmada sin respuesta");

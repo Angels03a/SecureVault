@@ -14,25 +14,25 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.protocolo.ResultadoOperacion;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.transporte.DiagnosticoFallo;
 import securevault.core.seguridad.CampoCifrado;
 import securevault.core.seguridad.CifradoReposo;
 import securevault.core.seguridad.DerivadorContrasenas;
 import securevault.core.seguridad.VerificadorTotp;
 
 /** Herramienta administrativa separada del Core operativo. Requiere una consola privada. */
-public final class AprovisionarUsuario {
-    private static final Logger REGISTRO = Logger.getLogger(AprovisionarUsuario.class.getName());
+public final class AprovisionamientoUsuario {
+    private static final Logger REGISTRO = Logger.getLogger(AprovisionamientoUsuario.class.getName());
     private static final String ALFABETO_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     private static final String SQL_INSERTAR = "INSERT INTO usuarios(id,nombre_usuario,rol_id,activo,"
             + "sal_contrasena,hash_contrasena,iteraciones_pbkdf2,version_derivacion_contrasena,semilla_totp_cifrada,"
             + "ultimo_intervalo_totp_aceptado) "
             + "SELECT ?,?,id,TRUE,?,?,?,?,?,? FROM roles WHERE nombre=?";
 
-    private AprovisionarUsuario() {
+    private AprovisionamientoUsuario() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] argumentos) {
         Console consola = System.console();
         boolean creado = false;
         if (consola != null) {

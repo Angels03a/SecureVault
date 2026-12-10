@@ -8,7 +8,8 @@ public enum CodigoRespuesta {
     FORBIDDEN,
     CONFLICT,
     RATE_LIMITED,
-    UNAVAILABLE;
+    UNAVAILABLE,
+    INTEGRITY_FAILURE;
 
     public boolean esExitoso() {
         return this == OK;

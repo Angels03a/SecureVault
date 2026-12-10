@@ -230,9 +230,9 @@ public final class PruebasServicioAutenticacionJdbc {
     private ResultadoAutenticacion procesarFalloContrasena(Connection conexion)
             throws SQLException, GeneralSecurityException {
         ResultadoAutenticacion acceso;
-        String payload = "{\"usuario\":\"" + USUARIO_PRUEBA + "\",\"contrasena\":\"ficticia-"
+        String cargaJson = "{\"usuario\":\"" + USUARIO_PRUEBA + "\",\"contrasena\":\"ficticia-"
                 + UUID.randomUUID() + "\"}";
-        try (SolicitudAutenticacion solicitud = crearSolicitud("LOGIN", payload)) {
+        try (SolicitudAutenticacion solicitud = crearSolicitud("LOGIN", cargaJson)) {
             acceso = servicio.procesarEnTransaccion(conexion, solicitud);
         }
         return acceso;
@@ -268,9 +268,9 @@ public final class PruebasServicioAutenticacionJdbc {
                 "UNAUTHENTICATED", "CREDENCIALES_RECHAZADAS", null);
     }
 
-    private static SolicitudAutenticacion crearSolicitud(String accion, String payload) {
+    private static SolicitudAutenticacion crearSolicitud(String accion, String cargaJson) {
         String json = "{\"version\":1,\"requestId\":\"" + UUID.randomUUID() + "\",\"action\":\"" + accion
-                + "\",\"payload\":" + payload + "}";
+                + "\",\"payload\":" + cargaJson + "}";
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         SolicitudAutenticacion solicitud;
         try {

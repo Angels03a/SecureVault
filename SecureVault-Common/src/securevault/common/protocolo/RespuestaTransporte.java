@@ -34,6 +34,7 @@ public final class RespuestaTransporte implements AutoCloseable {
     private final CredencialLecturaUnica tokenSesion;
     private RespuestaConsultaOrden consultaOrden;
     private DesafioDecision desafioDecision;
+    private PaginaAuditoria paginaAuditoria;
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token) {
@@ -57,6 +58,10 @@ public final class RespuestaTransporte implements AutoCloseable {
         } else {
             tokenSesion = null;
         }
+    }
+
+    public ResultadoOperacion<PaginaAuditoria> obtenerPaginaAuditoria() {
+        return ResultadoOperacion.desdeTransferencia(paginaAuditoria);
     }
 
     public ResultadoOperacion<DesafioDecision> obtenerDesafioDecision() {
@@ -219,13 +224,13 @@ public final class RespuestaTransporte implements AutoCloseable {
                 interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
                         null, null, consulta.obtenerValor()));
             }
-        } else if (solicitud.obtenerAccion() == AccionProtocolo.RESOLVE_ORDER
-                && solicitud.obtenerSolicitudDecision().esAceptado()
-                && Arrays.equals(respuesta, crearResolucionConfirmada(solicitud))) {
+        } else if (esResolucionConfirmada(respuesta, solicitud)) {
             UUID orden = solicitud.obtenerSolicitudDecision().obtenerValor().obtenerOrden();
             interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0,
                     null, orden));
-        } else if (permiteRespuestaConPayload(solicitud.obtenerAccion())) {
+        } else if (solicitud.obtenerAccion() == AccionProtocolo.AUDIT) {
+            interpretada = interpretarAuditoria(respuesta, solicitud);
+        } else if (permiteRespuestaConCarga(solicitud.obtenerAccion())) {
             ResultadoOperacion<char[]> lectura = DecodificadorUtf8.decodificar(respuesta);
             if (lectura.esAceptado()) {
                 char[] caracteres = lectura.obtenerValor();
@@ -239,7 +244,25 @@ public final class RespuestaTransporte implements AutoCloseable {
         return interpretada;
     }
 
-    private static boolean permiteRespuestaConPayload(AccionProtocolo accion) {
+    private static boolean esResolucionConfirmada(byte[] respuesta, SolicitudTransporte solicitud) {
+        return solicitud.obtenerAccion() == AccionProtocolo.RESOLVE_ORDER
+                && solicitud.obtenerSolicitudDecision().esAceptado()
+                && Arrays.equals(respuesta, crearResolucionConfirmada(solicitud));
+    }
+
+    private static ResultadoOperacion<RespuestaTransporte> interpretarAuditoria(byte[] respuesta,
+            SolicitudTransporte solicitud) {
+        ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
+        ResultadoOperacion<PaginaAuditoria> lectura = PaginaAuditoria.interpretar(respuesta, solicitud);
+        if (lectura.esAceptado()) {
+            RespuestaTransporte transporte = new RespuestaTransporte(CodigoRespuesta.OK, null, 0, null);
+            transporte.paginaAuditoria = lectura.obtenerValor();
+            interpretada = ResultadoOperacion.aceptado(transporte);
+        }
+        return interpretada;
+    }
+
+    private static boolean permiteRespuestaConCarga(AccionProtocolo accion) {
         return !accion.requiereToken() || accion == AccionProtocolo.CREATE_ORDER
                 || accion == AccionProtocolo.DECISION_CHALLENGE;
     }
@@ -257,8 +280,7 @@ public final class RespuestaTransporte implements AutoCloseable {
     }
 
     private static boolean esRechazoPermitido(CodigoRespuesta codigo, SolicitudTransporte solicitud) {
-        boolean permitido = codigo == CodigoRespuesta.UNAVAILABLE || codigo == CodigoRespuesta.INVALID_REQUEST
-                || codigo == CodigoRespuesta.UNAUTHENTICATED;
+        boolean permitido = esRechazoGeneral(codigo);
         AccionProtocolo accion = solicitud.obtenerAccion();
         if (accion.requiereToken()) {
             permitido = permitido || codigo == CodigoRespuesta.FORBIDDEN;
@@ -269,7 +291,15 @@ public final class RespuestaTransporte implements AutoCloseable {
         if (codigo == CodigoRespuesta.RATE_LIMITED) {
             permitido = !accion.requiereToken() || accion.esDecisionOrden();
         }
+        if (codigo == CodigoRespuesta.INTEGRITY_FAILURE) {
+            permitido = accion == AccionProtocolo.AUDIT;
+        }
         return permitido;
+    }
+
+    private static boolean esRechazoGeneral(CodigoRespuesta codigo) {
+        return codigo == CodigoRespuesta.UNAVAILABLE || codigo == CodigoRespuesta.INVALID_REQUEST
+                || codigo == CodigoRespuesta.UNAUTHENTICATED;
     }
 
     private static ResultadoOperacion<RespuestaTransporte> interpretarExito(char[] respuesta,

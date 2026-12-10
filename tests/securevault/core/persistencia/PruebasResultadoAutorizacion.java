@@ -53,7 +53,7 @@ public final class PruebasResultadoAutorizacion {
     }
 
     @Test
-    public void transferirRespuesta_rechazoConfirmado_noPoseePayload() throws NoSuchAlgorithmException {
+    public void transferirRespuesta_rechazoConfirmado_noPoseeCarga() throws NoSuchAlgorithmException {
         try (ResultadoAutorizacion resultado = new ResultadoAutorizacion(CodigoRespuesta.FORBIDDEN)) {
             resultado.marcarConfirmado();
             assertEquals(CodigoRespuesta.FORBIDDEN, resultado.obtenerCodigo());

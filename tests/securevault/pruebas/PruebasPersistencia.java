@@ -71,21 +71,21 @@ public final class PruebasPersistencia {
         Clock reloj = Clock.fixed(Instant.ofEpochSecond(ahora), ZoneOffset.UTC);
         RegistroNoncesJdbc registro = new RegistroNoncesJdbc(conexiones, reloj);
         byte[] nonce = aleatorio(16);
-        String kid = UUID.randomUUID().toString();
-        assertTrue("frontera futura valida", registro.registrar(kid, nonce, ahora + 60));
+        String identificadorClaveM2m = UUID.randomUUID().toString();
+        assertTrue("frontera futura valida", registro.registrar(identificadorClaveM2m, nonce, ahora + 60));
         assertTrue("replay con nuevo repositorio y nueva conexion",
-                !new RegistroNoncesJdbc(conexiones, reloj).registrar(kid, nonce, ahora + 60));
-        assertTrue("futuro fuera de ventana", !registro.registrar(kid, aleatorio(16), ahora + 61));
-        assertTrue("pasado fuera de ventana", !registro.registrar(kid, aleatorio(16), ahora - 61));
+                !new RegistroNoncesJdbc(conexiones, reloj).registrar(identificadorClaveM2m, nonce, ahora + 60));
+        assertTrue("futuro fuera de ventana", !registro.registrar(identificadorClaveM2m, aleatorio(16), ahora + 61));
+        assertTrue("pasado fuera de ventana", !registro.registrar(identificadorClaveM2m, aleatorio(16), ahora - 61));
         Clock anterior = Clock.fixed(Instant.ofEpochSecond(ahora - 1), ZoneOffset.UTC);
         assertTrue("retroceso de reloj durable",
-                !new RegistroNoncesJdbc(conexiones, anterior).registrar(kid, aleatorio(16), ahora));
+                !new RegistroNoncesJdbc(conexiones, anterior).registrar(identificadorClaveM2m, aleatorio(16), ahora));
     }
 
     @Test
     public void registrar_concurrencia_admiteUno() throws InterruptedException, ExecutionException, TimeoutException {
         RegistroNoncesJdbc registro = new RegistroNoncesJdbc(conexiones, Clock.systemUTC());
-        String kid = UUID.randomUUID().toString();
+        String identificadorClaveM2m = UUID.randomUUID().toString();
         byte[] nonce = aleatorio(16);
         long ahora = Instant.now().getEpochSecond();
         ExecutorService trabajadores = Executors.newFixedThreadPool(4);
@@ -93,7 +93,7 @@ public final class PruebasPersistencia {
             Callable<Boolean> tarea = new Callable<Boolean>() {
                 @Override
                 public Boolean call() {
-                    return registro.registrar(kid, nonce, ahora);
+                    return registro.registrar(identificadorClaveM2m, nonce, ahora);
                 }
             };
             Future<Boolean> primero = trabajadores.submit(tarea);
@@ -108,30 +108,32 @@ public final class PruebasPersistencia {
     @Test
     public void reservar_ivYClave_rechazaReutilizacion() throws GeneralSecurityException {
         RegistroIvJdbc registro = new RegistroIvJdbc(conexiones);
-        String kid = UUID.randomUUID().toString();
+        String identificadorClaveAes = UUID.randomUUID().toString();
         byte[] huella = MessageDigest.getInstance("SHA-256").digest(aleatorio(32));
         byte[] iv = aleatorio(12);
-        assertEquals("reserva IV persistente", Estado.ACEPTADO, registro.reservar(kid, huella, iv));
-        assertEquals("IV repetido", Estado.RECHAZADO, new RegistroIvJdbc(conexiones).reservar(kid, huella, iv));
-        assertEquals("KID con otra clave", Estado.RECHAZADO, registro.reservar(kid, aleatorio(32), aleatorio(12)));
+        assertEquals("reserva IV persistente", Estado.ACEPTADO, registro.reservar(identificadorClaveAes, huella, iv));
+        assertEquals("IV repetido", Estado.RECHAZADO,
+                new RegistroIvJdbc(conexiones).reservar(identificadorClaveAes, huella, iv));
+        assertEquals("KID con otra clave", Estado.RECHAZADO,
+                registro.reservar(identificadorClaveAes, aleatorio(32), aleatorio(12)));
         assertEquals("misma clave con otro KID", Estado.RECHAZADO,
                 registro.reservar(UUID.randomUUID().toString(), huella, aleatorio(12)));
-        assertEquals("IV distinto", Estado.ACEPTADO, registro.reservar(kid, huella, aleatorio(12)));
+        assertEquals("IV distinto", Estado.ACEPTADO, registro.reservar(identificadorClaveAes, huella, aleatorio(12)));
     }
 
     @Test
     public void cifrar_reservaReal_recuperaContenido() throws GeneralSecurityException, SQLException {
         byte[] clave = aleatorio(32);
-        String kid = UUID.randomUUID().toString();
+        String identificadorClaveAes = UUID.randomUUID().toString();
         UUID fila = UUID.randomUUID();
         byte[] claro = "dato ficticio".getBytes(StandardCharsets.UTF_8);
         try {
-            CifradoReposo cifrado = new CifradoReposo(kid, clave, new RegistroIvJdbc(conexiones));
+            CifradoReposo cifrado = new CifradoReposo(identificadorClaveAes, clave, new RegistroIvJdbc(conexiones));
             byte[] sobre = cifrado.cifrar(CampoCifrado.BENEFICIARIO, fila, claro).obtenerValor();
             byte[] almacenado = persistirYLeer(fila, sobre);
             assertTrue("MySQL conserva sobre cifrado exacto", Arrays.equals(sobre, almacenado));
             assertTrue("MySQL no almacena texto claro de prueba", !Arrays.equals(claro, almacenado));
-            CifradoReposo nuevo = new CifradoReposo(kid, clave, new RegistroIvJdbc(conexiones));
+            CifradoReposo nuevo = new CifradoReposo(identificadorClaveAes, clave, new RegistroIvJdbc(conexiones));
             assertTrue("cifrado con reserva real y reconstruccion del servicio",
                     Arrays.equals(claro, nuevo.descifrar(CampoCifrado.BENEFICIARIO, fila, almacenado).obtenerValor()));
             assertTrue("AAD con campo cambiado", !nuevo.descifrar(CampoCifrado.MONTO, fila, almacenado).esAceptado());

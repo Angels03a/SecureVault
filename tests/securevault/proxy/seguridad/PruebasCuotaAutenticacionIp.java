@@ -26,7 +26,7 @@ public final class PruebasCuotaAutenticacionIp {
     }
 
     @Test
-    public void admitir_seisSegundosRecargaUnCredito() throws UnknownHostException {
+    public void admitir_seisSegundos_recargaUnCredito() throws UnknownHostException {
         LimitadorIp limitador = LimitadorIp.paraAutenticacion(reloj);
         InetAddress direccion = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
         agotar(limitador, direccion);

@@ -1,4 +1,4 @@
-package securevault.common.transport;
+package securevault.common.transporte;
 
 import java.io.Closeable;
 import java.io.IOException;

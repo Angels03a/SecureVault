@@ -21,7 +21,7 @@ public final class ConfiguracionEntorno {
         }
         String valor = System.getenv(nombreVariable);
         if (valor == null || valor.trim().isEmpty()) {
-            throw new ConfiguracionInvalidaException("Falta configuración requerida: " + nombreVariable);
+            throw new ExcepcionConfiguracionInvalida("Falta configuración requerida: " + nombreVariable);
         }
         return valor;
     }
@@ -34,7 +34,7 @@ public final class ConfiguracionEntorno {
     public static int obtenerPuertoObligatorio(String nombreVariable) {
         ResultadoOperacion<Integer> puerto = interpretarPuerto(obtenerValorObligatorio(nombreVariable));
         if (!puerto.esAceptado()) {
-            throw new ConfiguracionInvalidaException("Puerto inválido: " + nombreVariable);
+            throw new ExcepcionConfiguracionInvalida("Puerto inválido: " + nombreVariable);
         }
         return puerto.obtenerValor();
     }

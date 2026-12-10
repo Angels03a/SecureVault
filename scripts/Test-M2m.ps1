@@ -1,4 +1,5 @@
-param([switch]$ConAutenticacion)
+param([switch]$ConAutenticacion, [switch]$ConFinanzas)
+if ($ConAutenticacion -and $ConFinanzas) { throw 'Seleccione una modalidad de integracion.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $junit = & (Join-Path $PSScriptRoot 'Get-JUnitClasspath.ps1')
@@ -45,7 +46,10 @@ try {
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $classes @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de M2M y aplicaciones.' }
     $fallaron = @()
-    if ($ConAutenticacion) {
+    if ($ConFinanzas) {
+        & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$driver;$junit;$jwt" `
+            org.junit.runner.JUnitCore securevault.core.persistencia.PruebasFinanzasRed
+    } elseif ($ConAutenticacion) {
         & $java "-Dsv.test.tls.dir=$output" -cp "$classes;$driver;$junit;$jwt" securevault.pruebas.PruebasRed
     } else {
         & $java -cp "$classes;$junit;$jwt" org.junit.runner.JUnitCore securevault.pruebas.PruebasM2m

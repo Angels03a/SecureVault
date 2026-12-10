@@ -75,6 +75,35 @@ public final class VerificadorOrdenFirmada {
         return estado;
     }
 
+    /** Auditoria distingue falta de clave historica y firma matematicamente invalida. */
+    public EstadoFirmaConsultada verificarAuditoria(OrdenFirmada evidencia, long instanteRegistrado)
+            throws IOException, GeneralSecurityException {
+        if (!registro.sigueInstalado()) {
+            throw new GeneralSecurityException("Registro de claves cambio; reinicio requerido");
+        }
+        EstadoFirmaConsultada estado = EstadoFirmaConsultada.INDETERMINADA;
+        OrdenCanonica orden = evidencia.obtenerOrden();
+        ResultadoOperacion<ClavePublicaFirma> clave = registro.buscarHistorica(
+                UUID.fromString(orden.obtenerIdentificadorOperador()), orden.obtenerIdentificadorClaveOperador());
+        if (clave.esAceptado()) {
+            ClavePublicaFirma encontrada = clave.obtenerValor();
+            estado = EstadoFirmaConsultada.INVALIDA;
+            if (verificarFirma(encontrada, evidencia)) {
+                estado = evaluarVigenciaHistorica(encontrada, instanteRegistrado);
+            }
+        }
+        return estado;
+    }
+
+    public static EstadoFirmaConsultada evaluarVigenciaHistorica(ClavePublicaFirma clave, long instanteRegistrado) {
+        EstadoFirmaConsultada estado = EstadoFirmaConsultada.INDETERMINADA;
+        if (clave.obtenerRevocadaDesde() == 0 && instanteRegistrado >= clave.obtenerVigenteDesde()
+                && instanteRegistrado < clave.obtenerVigenteHasta()) {
+            estado = EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE;
+        }
+        return estado;
+    }
+
     private static boolean correspondeAlTitular(IdentidadSesion identidad, OrdenFirmada solicitud) {
         boolean corresponde = identidad != null && solicitud != null && solicitud.estaAbierta();
         if (corresponde) {

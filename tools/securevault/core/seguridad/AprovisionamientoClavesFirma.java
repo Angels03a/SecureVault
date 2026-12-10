@@ -25,16 +25,16 @@ import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.seguridad.ClavePublicaFirma;
 import securevault.common.seguridad.ManifiestoClavesFirma;
 import securevault.common.seguridad.PruebaPosesionClave;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.transporte.DiagnosticoFallo;
 
 /** Herramienta fuera del runtime. La identidad personal debe comprobarse antes de ejecutar alta. */
-public final class AprovisionarClavesFirma {
-    private static final Logger REGISTRO = Logger.getLogger(AprovisionarClavesFirma.class.getName());
+public final class AprovisionamientoClavesFirma {
+    private static final Logger REGISTRO = Logger.getLogger(AprovisionamientoClavesFirma.class.getName());
     private static final int MAX_SPKI = 2048;
     private static final int MAX_FIRMA = 1024;
     private static final int MAX_RETO = 512;
 
-    private AprovisionarClavesFirma() {
+    private AprovisionamientoClavesFirma() {
     }
 
     public static void main(String[] argumentos) {

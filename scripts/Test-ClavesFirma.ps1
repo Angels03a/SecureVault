@@ -37,7 +37,7 @@ try {
             'SecureVault-Core\src\securevault\core\seguridad\RegistroClavesFirma.java',
             'SecureVault-Core\src\securevault\core\seguridad\AnclaClavesFirma.java',
             'SecureVault-Core\src\securevault\core\seguridad\ArchivosClavesFirma.java',
-            'tools\securevault\core\seguridad\AprovisionarClavesFirma.java',
+            'tools\securevault\core\seguridad\AprovisionamientoClavesFirma.java',
             'tests\securevault\common\seguridad\PruebasClavePublicaFirma.java',
             'tests\securevault\common\seguridad\PruebasPruebaPosesionClave.java',
             'tests\securevault\core\seguridad\PruebasRegistroClavesFirma.java',

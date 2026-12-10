@@ -107,7 +107,7 @@ public final class PruebasRespuestaAutenticacion {
     }
 
     @Test
-    public void interpretar_payloadExtraODuplicado_rechaza() {
+    public void interpretar_cargaExtraODuplicada_rechaza() {
         SolicitudTransporte login = new SolicitudTransporte(solicitud, AccionProtocolo.LOGIN);
         String trama = new String(RespuestaTransporte.crearVerificacion(login, VERIFICACION, 1800000090L),
                 StandardCharsets.US_ASCII);
@@ -118,7 +118,7 @@ public final class PruebasRespuestaAutenticacion {
     }
 
     @Test
-    public void interpretar_rechazoSinPayload_conservaCodigo() {
+    public void interpretar_rechazoSinCarga_conservaCodigo() {
         SolicitudTransporte login = new SolicitudTransporte(solicitud, AccionProtocolo.LOGIN);
         try (RespuestaTransporte respuesta = RespuestaTransporte.interpretar(
                 login.crearRespuestaRechazo(CodigoRespuesta.RATE_LIMITED), login).obtenerValor()) {

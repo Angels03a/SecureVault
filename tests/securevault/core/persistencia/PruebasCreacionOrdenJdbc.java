@@ -533,7 +533,7 @@ public final class PruebasCreacionOrdenJdbc {
     }
 
     @Test
-    public void responder_operadorListaPendientes_deniegaSinPayload() throws SQLException {
+    public void responder_operadorListaPendientes_deniegaSinCarga() throws SQLException {
         UUID peticion = UUID.randomUUID();
         try (RespuestaTransporte respuesta = consultar(peticion, obtener(ConsultaOrden.crearListado("")),
                 tokens.emitir(actor))) {
@@ -543,7 +543,7 @@ public final class PruebasCreacionOrdenJdbc {
     }
 
     @Test
-    public void responder_operadorConsultaOrdenPropia_deniegaSinPayload()
+    public void responder_operadorConsultaOrdenPropia_deniegaSinCarga()
             throws SQLException, IOException, GeneralSecurityException {
         assertEquals(CodigoRespuesta.OK, procesar(trama("12.34")));
         UUID peticion = UUID.randomUUID();
@@ -555,7 +555,7 @@ public final class PruebasCreacionOrdenJdbc {
     }
 
     @Test
-    public void responder_supervisorOrdenAusente_deniegaSinPayload() throws SQLException {
+    public void responder_supervisorOrdenAusente_deniegaSinCarga() throws SQLException {
         UUID supervisor = consultarUsuario("supervisor_prueba", "SUPERVISOR");
         UUID peticion = UUID.randomUUID();
         try (RespuestaTransporte respuesta = consultar(peticion, obtener(ConsultaOrden.crearDetalle(orden)),
@@ -566,7 +566,7 @@ public final class PruebasCreacionOrdenJdbc {
     }
 
     @Test
-    public void responder_supervisorRespaldoAjeno_deniegaSinPayload()
+    public void responder_supervisorRespaldoAjeno_deniegaSinCarga()
             throws SQLException, IOException, GeneralSecurityException {
         UUID supervisor = consultarUsuario("supervisor_prueba", "SUPERVISOR");
         assertEquals(CodigoRespuesta.OK, procesar(trama("12.34")));
@@ -633,7 +633,7 @@ public final class PruebasCreacionOrdenJdbc {
     }
 
     @Test
-    public void responder_finanzasSinConsultas_noEntregaPayload() throws SQLException {
+    public void responder_finanzasSinConsultas_noEntregaCarga() throws SQLException {
         UUID supervisor = consultarUsuario("supervisor_prueba", "SUPERVISOR");
         accesoRed = crearAcceso(new ServicioAutorizacion(conexiones, tokens, instalacion, reloj, creacion));
         UUID peticion = UUID.randomUUID();

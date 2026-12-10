@@ -19,7 +19,7 @@ import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudSesion;
 import securevault.common.protocolo.SolicitudTransporte;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.transporte.DiagnosticoFallo;
 import securevault.core.seguridad.IdentidadSesion;
 import securevault.core.seguridad.ServicioTokenSesion;
 
@@ -33,6 +33,7 @@ final class ServicioAutorizacion {
     private final ServicioCreacionOrden creacion;
     private final ServicioConsultaOrden consultas;
     private final ServicioResolucionOrden resoluciones;
+    private final ServicioAuditoria auditoria;
     private final AtomicLong ultimoAviso = new AtomicLong(Long.MIN_VALUE);
 
     ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
@@ -54,6 +55,19 @@ final class ServicioAutorizacion {
     ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
             UUID identificadorInstalacion, Clock reloj, ServicioCreacionOrden creacion,
             ServicioConsultaOrden consultas, ServicioResolucionOrden resoluciones) {
+        this(conexiones, tokens, identificadorInstalacion, reloj, creacion, consultas, resoluciones, null);
+    }
+
+    ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
+            UUID identificadorInstalacion, Clock reloj, ServicioCreacionOrden creacion,
+            ServicioConsultaOrden consultas, ServicioResolucionOrden resoluciones, ServicioAuditoria auditoria) {
+        this(conexiones, tokens, new BitacoraSeguridadJdbc(identificadorInstalacion), reloj, creacion, consultas,
+                resoluciones, auditoria);
+    }
+
+    ServicioAutorizacion(ConexionesMysql conexiones, ServicioTokenSesion tokens,
+            BitacoraSeguridadJdbc bitacora, Clock reloj, ServicioCreacionOrden creacion,
+            ServicioConsultaOrden consultas, ServicioResolucionOrden resoluciones, ServicioAuditoria auditoria) {
         if (conexiones == null || tokens == null || reloj == null || (consultas != null && creacion == null)
                 || (resoluciones != null && consultas == null)) {
             throw new IllegalArgumentException("Configuracion de autorizacion incompleta");
@@ -64,7 +78,11 @@ final class ServicioAutorizacion {
         this.creacion = creacion;
         this.consultas = consultas;
         this.resoluciones = resoluciones;
-        bitacora = new BitacoraSeguridadJdbc(identificadorInstalacion);
+        if (bitacora == null) {
+            throw new IllegalArgumentException("Bitacora requerida");
+        }
+        this.bitacora = bitacora;
+        this.auditoria = auditoria;
     }
 
     /** Conserva el contrato de las pruebas y de los consumidores que solo requieren el codigo. */
@@ -122,8 +140,11 @@ final class ServicioAutorizacion {
         try {
             SolicitudTransporte transporte = solicitud.obtenerTransporte();
             resultado = evaluarEnTransaccion(conexion, transporte, identidad, solicitud);
-            if (resultado.obtenerCodigo() == CodigoRespuesta.OK && esNegocioHabilitado(transporte.obtenerAccion())) {
-                creacion.exigirRegistroVigente();
+            if (resultado.obtenerCodigo() == CodigoRespuesta.OK && (esNegocioHabilitado(transporte.obtenerAccion())
+                    || transporte.obtenerAccion() == AccionProtocolo.AUDIT)) {
+                if (esNegocioHabilitado(transporte.obtenerAccion())) {
+                    creacion.exigirRegistroVigente();
+                }
                 if (requiereRevalidarVigencia(transporte.obtenerAccion())
                         && !tokens.estaVigente(identidad.obtenerValor())) {
                     resultado.close();
@@ -246,13 +267,12 @@ final class ServicioAutorizacion {
             registrarResultado(conexion, solicitud, identidad, usuario.consultarRol(), CodigoRespuesta.OK,
                     "SESION_REVOCADA");
         } else if (accion == AccionProtocolo.CREATE_ORDER && creacion != null) {
-            ResultadoOperacion<OrdenFirmada> evidencia = ResultadoOperacion.rechazado();
-            if (solicitudCompleta != null) {
-                evidencia = solicitudCompleta.obtenerOrdenFirmada();
-            }
+            ResultadoOperacion<OrdenFirmada> evidencia = obtenerEvidenciaCreacion(solicitudCompleta);
             resultado = new ResultadoAutorizacion(creacion.procesar(conexion, solicitud, identidad, evidencia));
         } else if (accion.esConsultaOrden() && consultas != null) {
             resultado = consultas.procesar(conexion, solicitud, identidad);
+        } else if (esAuditoriaHabilitada(accion, solicitudCompleta)) {
+            resultado = auditoria.procesar(conexion, solicitud, identidad);
         } else if (accion.esDecisionOrden() && resoluciones != null && solicitudCompleta != null) {
             resultado = resoluciones.procesar(conexion, solicitudCompleta, identidad, usuario);
         } else {
@@ -261,6 +281,18 @@ final class ServicioAutorizacion {
                     "OPERACION_NO_HABILITADA");
         }
         return resultado;
+    }
+
+    private static ResultadoOperacion<OrdenFirmada> obtenerEvidenciaCreacion(SolicitudSesion solicitud) {
+        ResultadoOperacion<OrdenFirmada> evidencia = ResultadoOperacion.rechazado();
+        if (solicitud != null) {
+            evidencia = solicitud.obtenerOrdenFirmada();
+        }
+        return evidencia;
+    }
+
+    private boolean esAuditoriaHabilitada(AccionProtocolo accion, SolicitudSesion solicitud) {
+        return accion == AccionProtocolo.AUDIT && solicitud != null && auditoria != null;
     }
 
     // Seis parametros: campos independientes del evento de autorizacion sin retener credenciales.
@@ -279,7 +311,7 @@ final class ServicioAutorizacion {
     }
 
     private static boolean requiereRevalidarVigencia(AccionProtocolo accion) {
-        return accion.esConsultaOrden() || accion.esDecisionOrden();
+        return accion.esConsultaOrden() || accion.esDecisionOrden() || accion == AccionProtocolo.AUDIT;
     }
 
     private static boolean esRolConocido(String rol) {
@@ -325,7 +357,7 @@ final class ServicioAutorizacion {
     }
 
     private static void registrarRevocacion(Connection conexion, IdentidadSesion identidad) throws SQLException {
-        // El jti y exp provienen del JWT verificado, nunca del payload ni de un rol de cliente.
+        // El jti y exp provienen del JWT verificado, nunca de la carga JSON ni de un rol de cliente.
         // La limpieza administrativa debe conservar la fila hasta despues de exp + tolerancia JWT.
         try (PreparedStatement insercion = conexion.prepareStatement(
                 "INSERT INTO tokens_revocados (identificador_token,vence_utc) VALUES (?,?)")) {

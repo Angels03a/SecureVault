@@ -39,7 +39,7 @@ public final class SolicitudSesion implements AutoCloseable {
         }
     }
 
-    /** LOGOUT exige payload vacio; la lectura generica no habilita negocio financiero. */
+    /** LOGOUT exige una carga JSON vacia. */
     public static ResultadoOperacion<SolicitudSesion> interpretar(byte[] cuerpo) {
         ResultadoOperacion<SolicitudSesion> solicitud = ResultadoOperacion.rechazado();
         if (cuerpo != null && cuerpo.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE) {
@@ -101,6 +101,15 @@ public final class SolicitudSesion implements AutoCloseable {
         SolicitudTransporte transporte = null;
         if (consulta != null) {
             transporte = new SolicitudTransporte(solicitud, consulta.obtenerAccion(), consulta);
+        }
+        return crearSolicitudProtegida(transporte, token);
+    }
+
+    public static ResultadoOperacion<byte[]> crearAuditoria(UUID solicitud, ConsultaAuditoria consulta,
+            CredencialLecturaUnica token) {
+        SolicitudTransporte transporte = null;
+        if (consulta != null) {
+            transporte = new SolicitudTransporte(solicitud, consulta);
         }
         return crearSolicitudProtegida(transporte, token);
     }
@@ -174,17 +183,17 @@ public final class SolicitudSesion implements AutoCloseable {
                 + "\",\"totp\":\"";
         SolicitudTransporte transporte = new SolicitudTransporte(solicitud, AccionProtocolo.RESOLVE_ORDER);
         byte[] prefijo = camposPublicos.getBytes(StandardCharsets.US_ASCII);
-        byte[] payload = Arrays.copyOf(prefijo, prefijo.length + codigo.length + 2);
+        byte[] cargaJson = Arrays.copyOf(prefijo, prefijo.length + codigo.length + 2);
         for (int indice = 0; indice < codigo.length; indice++) {
-            payload[prefijo.length + indice] = (byte) codigo[indice];
+            cargaJson[prefijo.length + indice] = (byte) codigo[indice];
         }
-        payload[payload.length - 2] = '"';
-        payload[payload.length - 1] = '}';
+        cargaJson[cargaJson.length - 2] = '"';
+        cargaJson[cargaJson.length - 1] = '}';
         byte[] trama;
         try {
-            trama = construirTrama(transporte, token, payload);
+            trama = construirTrama(transporte, token, cargaJson);
         } finally {
-            Arrays.fill(payload, (byte) 0);
+            Arrays.fill(cargaJson, (byte) 0);
         }
         return trama;
     }
@@ -212,30 +221,34 @@ public final class SolicitudSesion implements AutoCloseable {
     }
 
     private static byte[] codificarProtegida(SolicitudTransporte solicitud, char[] token) {
-        String payload = "{}";
+        String cargaJson = "{}";
         ResultadoOperacion<ConsultaOrden> consulta = solicitud.obtenerConsultaOrden();
         if (consulta.esAceptado()) {
-            payload = consulta.obtenerValor().codificarPayload();
+            cargaJson = consulta.obtenerValor().codificarCarga();
         }
         ResultadoOperacion<SolicitudDecision> decision = solicitud.obtenerSolicitudDecision();
         if (decision.esAceptado()) {
-            payload = decision.obtenerValor().codificarDesafio();
+            cargaJson = decision.obtenerValor().codificarDesafio();
         }
-        return construirTrama(solicitud, token, payload.getBytes(StandardCharsets.US_ASCII));
+        ResultadoOperacion<ConsultaAuditoria> auditoria = solicitud.obtenerConsultaAuditoria();
+        if (auditoria.esAceptado()) {
+            cargaJson = auditoria.obtenerValor().codificarCarga();
+        }
+        return construirTrama(solicitud, token, cargaJson.getBytes(StandardCharsets.US_ASCII));
     }
 
-    private static byte[] construirTrama(SolicitudTransporte solicitud, char[] token, byte[] payload) {
+    private static byte[] construirTrama(SolicitudTransporte solicitud, char[] token, byte[] cargaJson) {
         byte[] prefijo = ("{\"version\":1,\"requestId\":\"" + solicitud.obtenerIdentificadorSolicitud()
                 + "\",\"action\":\"" + solicitud.obtenerAccion().name() + "\",\"token\":\"")
                 .getBytes(StandardCharsets.US_ASCII);
         byte[] sufijo = "\",\"payload\":".getBytes(StandardCharsets.US_ASCII);
-        byte[] trama = new byte[prefijo.length + token.length + sufijo.length + payload.length + 1];
+        byte[] trama = new byte[prefijo.length + token.length + sufijo.length + cargaJson.length + 1];
         System.arraycopy(prefijo, 0, trama, 0, prefijo.length);
         for (int indice = 0; indice < token.length; indice++) {
             trama[prefijo.length + indice] = (byte) token[indice];
         }
         System.arraycopy(sufijo, 0, trama, prefijo.length + token.length, sufijo.length);
-        System.arraycopy(payload, 0, trama, prefijo.length + token.length + sufijo.length, payload.length);
+        System.arraycopy(cargaJson, 0, trama, prefijo.length + token.length + sufijo.length, cargaJson.length);
         trama[trama.length - 1] = '}';
         return trama;
     }

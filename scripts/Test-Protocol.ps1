@@ -28,7 +28,7 @@ try {
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $junit -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de las pruebas.' }
     & $java -cp "$output;$junit" org.junit.runner.JUnitCore `
-        securevault.common.protocolo.PruebasProtocoloTest securevault.common.transport.DiagnosticoFalloTest
+        securevault.common.protocolo.PruebasProtocoloTest securevault.common.transporte.DiagnosticoFalloTest
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del protocolo.' }
 } finally {
     Remove-Item -LiteralPath $output -Recurse -Force

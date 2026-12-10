@@ -14,7 +14,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoOperacion;
 
@@ -52,7 +52,7 @@ public final class CifradoReposo {
         String identificadorClaveAes = ConfiguracionEntorno.obtenerValorObligatorio("SV_AES_KID");
         String secreto = ConfiguracionEntorno.obtenerValorObligatorio("SV_AES_KEY_BASE64");
         if (!secreto.matches("[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")) {
-            throw new ConfiguracionInvalidaException("Formato de clave AES invalido");
+            throw new ExcepcionConfiguracionInvalida("Formato de clave AES invalido");
         }
         byte[] clave = Base64.getDecoder().decode(secreto);
         CifradoReposo cifrado;

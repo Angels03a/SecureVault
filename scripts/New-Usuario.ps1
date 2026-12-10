@@ -19,10 +19,10 @@ New-Item -ItemType Directory -Path $output | Out-Null
 try {
     $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
-    $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionarUsuario.java'
+    $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionamientoUsuario.java'
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $jwt -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de aprovisionamiento.' }
-    & $java -cp "$output;$driver;$jwt" securevault.core.persistencia.AprovisionarUsuario
+    & $java -cp "$output;$driver;$jwt" securevault.core.persistencia.AprovisionamientoUsuario
     if ($LASTEXITCODE -ne 0) { throw 'Alta no confirmada; revisar antes de repetir.' }
 } finally {
     if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }

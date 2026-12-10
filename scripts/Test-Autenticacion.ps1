@@ -29,7 +29,7 @@ try {
     foreach ($archivo in @('PruebasContrasenas','PruebasTotp','PruebasIdentidadJdbc')) {
         $sources += Join-Path $root "tests\securevault\pruebas\$archivo.java"
     }
-    $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionarUsuario.java'
+    $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionamientoUsuario.java'
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de identidad.' }
     & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore securevault.pruebas.PruebasContrasenas `

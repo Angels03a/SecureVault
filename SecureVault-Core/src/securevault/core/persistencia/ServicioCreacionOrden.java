@@ -26,6 +26,11 @@ final class ServicioCreacionOrden {
 
     ServicioCreacionOrden(RepositorioOrdenesJdbc ordenes, RegistroClavesFirma registro,
             UUID instalacion, Clock reloj) {
+        this(ordenes, registro, new BitacoraSeguridadJdbc(instalacion), reloj);
+    }
+
+    ServicioCreacionOrden(RepositorioOrdenesJdbc ordenes, RegistroClavesFirma registro,
+            BitacoraSeguridadJdbc bitacora, Clock reloj) {
         if (ordenes == null || registro == null || reloj == null) {
             throw new IllegalArgumentException("Servicio de creacion incompleto");
         }
@@ -33,7 +38,10 @@ final class ServicioCreacionOrden {
         this.registro = registro;
         this.reloj = reloj;
         verificador = new VerificadorOrdenFirmada(registro, reloj);
-        bitacora = new BitacoraSeguridadJdbc(instalacion);
+        if (bitacora == null) {
+            throw new IllegalArgumentException("Bitacora requerida");
+        }
+        this.bitacora = bitacora;
     }
 
     /** La comprobacion se repite antes del commit. La actualizacion administrativa exige Core detenido. */

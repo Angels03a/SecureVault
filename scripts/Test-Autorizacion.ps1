@@ -32,20 +32,23 @@ try {
     $sourceRoots = @('SecureVault-Common\src','SecureVault-Core\src') | ForEach-Object { Join-Path $root $_ }
     $sources = @(Get-ChildItem $sourceRoots -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
     $sources += Join-Path $root 'tests\securevault\common\protocolo\PruebasSolicitudSesion.java'
+    $sources += Join-Path $root 'tests\securevault\common\protocolo\PruebasAuditoriaJson.java'
+    $sources += Join-Path $root 'tests\securevault\core\persistencia\PruebasCheckpointBitacora.java'
     $sources += Join-Path $root 'tests\securevault\pruebas\CierreEjecutorPruebas.java'
     foreach ($clase in @('PruebasPoliticaRbac','PruebasAutorizacionJdbc','PruebasFalloAutorizacionJdbc',
-            'PruebasCambiosCuentaJdbc')) {
+            'PruebasCambiosCuentaJdbc','PruebasAnclajeJdbc')) {
         $sources += Join-Path $root "tests\securevault\core\persistencia\$clase.java"
     }
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$junit;$jwt" -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de autorizacion.' }
     $fallaron = @()
     & $java -cp "$output;$junit;$jwt" org.junit.runner.JUnitCore `
-        securevault.common.protocolo.PruebasSolicitudSesion securevault.core.persistencia.PruebasPoliticaRbac
+        securevault.common.protocolo.PruebasSolicitudSesion securevault.core.persistencia.PruebasPoliticaRbac `
+        securevault.common.protocolo.PruebasAuditoriaJson securevault.core.persistencia.PruebasCheckpointBitacora
     if ($LASTEXITCODE -ne 0) { $fallaron += 'unitarias' }
     if ($ConMysql) {
         & $java -cp "$output;$driver;$junit;$jwt" org.junit.runner.JUnitCore `
-            securevault.core.persistencia.PruebasAutorizacionJdbc
+            securevault.core.persistencia.PruebasAutorizacionJdbc securevault.core.persistencia.PruebasAnclajeJdbc
         if ($LASTEXITCODE -ne 0) { $fallaron += 'JDBC' }
         $claveAnterior = $env:SV_DB_PASSWORD
         try {

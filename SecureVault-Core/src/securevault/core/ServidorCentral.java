@@ -19,28 +19,28 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.transport.ConfiguracionTls;
-import securevault.common.transport.DiagnosticoArranque;
-import securevault.common.transport.DiagnosticoFallo;
-import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.ServidorAcotado;
-import securevault.common.transport.TransporteTls;
+import securevault.common.transporte.ConfiguracionTls;
+import securevault.common.transporte.DiagnosticoArranque;
+import securevault.common.transporte.DiagnosticoFallo;
+import securevault.common.transporte.PlazoConexion;
+import securevault.common.transporte.ServidorAcotado;
+import securevault.common.transporte.TransporteTls;
 import securevault.core.persistencia.ConexionesMysql;
 import securevault.core.persistencia.RegistroIvJdbc;
 import securevault.core.persistencia.RegistroNoncesJdbc;
 import securevault.core.persistencia.ServicioAccesoRed;
 import securevault.core.seguridad.CifradoReposo;
 
-public final class CoreMain {
-    private static final Logger REGISTRO = Logger.getLogger(CoreMain.class.getName());
+public final class ServidorCentral {
+    private static final Logger REGISTRO = Logger.getLogger(ServidorCentral.class.getName());
 
-    private CoreMain() {
+    private ServidorCentral() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] argumentos) {
         try {
             iniciar();
         } catch (BindException excepcion) {
@@ -56,7 +56,7 @@ public final class CoreMain {
         } catch (SQLException excepcion) {
             registrarFallo(ConexionesMysql.describirFallo(excepcion) + " (codigo "
                     + excepcion.getErrorCode() + ")", excepcion);
-        } catch (ConfiguracionInvalidaException excepcion) {
+        } catch (ExcepcionConfiguracionInvalida excepcion) {
             // Solo esta excepcion propia contiene mensajes de configuracion controlados.
             registrarFallo(excepcion.getMessage(), excepcion);
         } catch (IllegalArgumentException excepcion) {
@@ -95,8 +95,8 @@ public final class CoreMain {
         };
         ServidorAcotado servidor = new ServidorAcotado(transporte, admision, procesador);
         REGISTRO.info("Registro de nonces persistente");
-        if (acceso.esAceptado() && acceso.obtenerValor().estaHabilitadaCreacion()) {
-            REGISTRO.info("Creacion de ordenes habilitada; consultas y decisiones deshabilitadas");
+        if (acceso.esAceptado() && acceso.obtenerValor().estanHabilitadasFinanzas()) {
+            REGISTRO.info("Operaciones financieras habilitadas: creacion, consultas y decisiones");
         } else {
             REGISTRO.info("Operaciones de negocio deshabilitadas");
         }

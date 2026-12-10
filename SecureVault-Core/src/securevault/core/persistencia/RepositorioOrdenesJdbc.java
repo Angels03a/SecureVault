@@ -32,6 +32,10 @@ final class RepositorioOrdenesJdbc {
     private static final int MAX_BYTES_CANONICA_CIFRADA = 8192;
     private static final int MAX_BYTES_SOBRE_RESPALDO = RespaldoCanonico.MAX_BYTES + 100;
     // Se solicita una cuarta fila para detectar exceso de respaldos, no para aceptarla.
+    private static final String CONSULTA_EVIDENCIA =
+            "SELECT id,operador_id,llave_operador,hash_orden,firma_operador,monto_cifrado,beneficiario_cifrado,"
+            + "descripcion_cifrada,CASE WHEN OCTET_LENGTH(orden_canonica_cifrada)<=? "
+            + "THEN orden_canonica_cifrada ELSE NULL END AS orden_canonica_cifrada FROM ordenes WHERE id=?";
     private static final String CONSULTA_RESPALDOS =
             "SELECT id,posicion,mime,nombre_cifrado,CASE WHEN OCTET_LENGTH(contenido_cifrado)<=? "
             + "THEN contenido_cifrado ELSE NULL END AS contenido_cifrado,hash_contenido FROM respaldos "
@@ -89,17 +93,15 @@ final class RepositorioOrdenesJdbc {
         ResultadoOperacion<OrdenFirmada> lectura = ResultadoOperacion.rechazado();
         if (supervisor != null && identificador != null) {
             try (PreparedStatement consulta = conexion.prepareStatement(
-                    "SELECT id,operador_id,llave_operador,hash_orden,firma_operador,monto_cifrado,beneficiario_cifrado,"
-                    + "descripcion_cifrada,CASE WHEN OCTET_LENGTH(orden_canonica_cifrada)<=? "
-                    + "THEN orden_canonica_cifrada ELSE NULL END AS orden_canonica_cifrada FROM ordenes "
-                    + "WHERE id=? AND operador_id<>? AND (estado='PENDIENTE')=? FOR UPDATE")) {
+                    CONSULTA_EVIDENCIA + " AND operador_id<>? AND (estado='PENDIENTE')=? FOR UPDATE")) {
                 consulta.setInt(1, MAX_BYTES_CANONICA_CIFRADA);
                 consulta.setString(2, identificador.toString());
                 consulta.setString(3, supervisor.toString());
                 consulta.setBoolean(4, esPendiente);
                 try (ResultSet filas = consulta.executeQuery()) {
                     if (filas.next()) {
-                        lectura = recuperarEvidencia(conexion, filas, identificador);
+                        exigirIdentificador(filas, identificador);
+                        lectura = recuperarEvidencia(conexion, filas, true);
                     }
                 }
             } catch (SQLException | RuntimeException excepcion) {
@@ -112,10 +114,34 @@ final class RepositorioOrdenesJdbc {
         return lectura;
     }
 
-    private ResultadoOperacion<OrdenFirmada> recuperarEvidencia(Connection conexion, ResultSet fila,
-            UUID identificador) throws SQLException, IOException, GeneralSecurityException {
+    /** Lectura sin bloqueos de fila: el auditor ya posee el bloqueo de cabeza y no modifica ordenes. */
+    ResultadoOperacion<OrdenFirmada> recuperarParaAuditoria(Connection conexion, UUID identificador)
+            throws SQLException, IOException, GeneralSecurityException {
+        exigirTransaccion(conexion);
         ResultadoOperacion<OrdenFirmada> lectura = ResultadoOperacion.rechazado();
-        try (RespaldosRecuperados respaldos = recuperarRespaldos(conexion, identificador)) {
+        try (PreparedStatement consulta = conexion.prepareStatement(CONSULTA_EVIDENCIA)) {
+            consulta.setInt(1, MAX_BYTES_CANONICA_CIFRADA);
+            consulta.setString(2, identificador.toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                if (filas.next()) {
+                    exigirIdentificador(filas, identificador);
+                    lectura = recuperarEvidencia(conexion, filas, false);
+                }
+            }
+        } catch (SQLException | RuntimeException excepcion) {
+            if (lectura.esAceptado()) {
+                lectura.obtenerValor().close();
+            }
+            throw excepcion;
+        }
+        return lectura;
+    }
+
+    private ResultadoOperacion<OrdenFirmada> recuperarEvidencia(Connection conexion, ResultSet fila,
+            boolean bloquearFilas) throws SQLException, IOException, GeneralSecurityException {
+        UUID identificador = interpretarIdentificador(fila.getString("id"));
+        ResultadoOperacion<OrdenFirmada> lectura = ResultadoOperacion.rechazado();
+        try (RespaldosRecuperados respaldos = recuperarRespaldos(conexion, identificador, bloquearFilas)) {
             OrdenCanonica orden = reconstruirOrden(fila, identificador, respaldos.descriptores);
             ResultadoOperacion<OrdenFirmada> candidata = OrdenFirmada.crear(orden, respaldos.contenidos,
                     fila.getBytes("firma_operador"));
@@ -127,7 +153,7 @@ final class RepositorioOrdenesJdbc {
                 comprobarMetadatos(fila, firmada);
                 cifrado.comprobarCifrado(CampoCifrado.ORDEN_CANONICA, identificador, orden.obtenerBytesCanonicos(),
                         fila.getBytes("orden_canonica_cifrada"));
-                comprobarRegistroCreacion(conexion, firmada);
+                comprobarRegistroCreacion(conexion, firmada, bloquearFilas);
                 lectura = ResultadoOperacion.aceptado(firmada);
             } finally {
                 if (!lectura.esAceptado()) {
@@ -156,13 +182,16 @@ final class RepositorioOrdenesJdbc {
         return orden.obtenerValor();
     }
 
-    private RespaldosRecuperados recuperarRespaldos(Connection conexion, UUID identificador)
+    private RespaldosRecuperados recuperarRespaldos(Connection conexion, UUID identificador, boolean bloquearFilas)
             throws SQLException, GeneralSecurityException {
         RespaldosRecuperados respaldos = new RespaldosRecuperados();
         boolean esCompleta = false;
         try {
-            try (PreparedStatement consulta = conexion.prepareStatement(
-                    CONSULTA_RESPALDOS + " FOR SHARE")) {
+            String sentencia = CONSULTA_RESPALDOS;
+            if (bloquearFilas) {
+                sentencia += " FOR SHARE";
+            }
+            try (PreparedStatement consulta = conexion.prepareStatement(sentencia)) {
                 consulta.setInt(1, MAX_BYTES_SOBRE_RESPALDO);
                 consulta.setString(2, identificador.toString());
                 try (ResultSet filas = consulta.executeQuery()) {
@@ -201,11 +230,14 @@ final class RepositorioOrdenesJdbc {
         respaldos.descriptores.add(descriptor.obtenerValor());
     }
 
-    private void comprobarRegistroCreacion(Connection conexion, OrdenFirmada firmada)
+    private void comprobarRegistroCreacion(Connection conexion, OrdenFirmada firmada, boolean bloquearFilas)
             throws SQLException, IOException, GeneralSecurityException {
-        try (PreparedStatement consulta = conexion.prepareStatement(
-                "SELECT actor_id,request_id,orden_id,digest_intencion,vinculo_cifrado FROM idempotencia_financiera "
-                + "WHERE accion=? AND orden_id=? FOR SHARE")) {
+        String sentencia = "SELECT actor_id,request_id,orden_id,digest_intencion,vinculo_cifrado "
+                + "FROM idempotencia_financiera WHERE accion=? AND orden_id=?";
+        if (bloquearFilas) {
+            sentencia += " FOR SHARE";
+        }
+        try (PreparedStatement consulta = conexion.prepareStatement(sentencia)) {
             consulta.setString(1, AccionProtocolo.CREATE_ORDER.name());
             consulta.setString(2, firmada.obtenerOrden().obtenerIdentificadorOrden());
             try (ResultSet filas = consulta.executeQuery()) {
@@ -218,6 +250,13 @@ final class RepositorioOrdenesJdbc {
                     throw new GeneralSecurityException("Registro de creacion no corresponde a la evidencia");
                 }
             }
+        }
+    }
+
+    private static void exigirIdentificador(ResultSet fila, UUID esperado)
+            throws SQLException, GeneralSecurityException {
+        if (!esperado.equals(interpretarIdentificador(fila.getString("id")))) {
+            throw new GeneralSecurityException("Identificador de evidencia no corresponde a la consulta");
         }
     }
 

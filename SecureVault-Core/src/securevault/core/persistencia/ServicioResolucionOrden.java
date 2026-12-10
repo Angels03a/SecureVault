@@ -40,6 +40,11 @@ final class ServicioResolucionOrden {
 
     ServicioResolucionOrden(RepositorioOrdenesJdbc ordenes, CifradoReposo cifrado, RegistroClavesFirma registro,
             UUID instalacion, Clock reloj) {
+        this(ordenes, cifrado, registro, new BitacoraSeguridadJdbc(instalacion), reloj);
+    }
+
+    ServicioResolucionOrden(RepositorioOrdenesJdbc ordenes, CifradoReposo cifrado, RegistroClavesFirma registro,
+            BitacoraSeguridadJdbc bitacora, Clock reloj) {
         if (ordenes == null || cifrado == null || registro == null || reloj == null) {
             throw new IllegalArgumentException("Configuracion de resolucion incompleta");
         }
@@ -48,7 +53,10 @@ final class ServicioResolucionOrden {
         this.registro = registro;
         this.reloj = reloj;
         verificador = new VerificadorOrdenFirmada(registro, reloj);
-        bitacora = new BitacoraSeguridadJdbc(instalacion);
+        if (bitacora == null) {
+            throw new IllegalArgumentException("Bitacora requerida");
+        }
+        this.bitacora = bitacora;
     }
 
     // Cuatro parametros: la solicitud posee el OTP, la identidad y cuenta provienen de la autoridad transaccional.

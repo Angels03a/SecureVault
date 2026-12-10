@@ -1,10 +1,10 @@
 package securevault.common.configuracion;
 
 /** Fallo de configuracion local. El mensaje no debe contener valores ni secretos. */
-public final class ConfiguracionInvalidaException extends IllegalStateException {
+public final class ExcepcionConfiguracionInvalida extends IllegalStateException {
     private static final long serialVersionUID = 1L;
 
-    public ConfiguracionInvalidaException(String mensaje) {
+    public ExcepcionConfiguracionInvalida(String mensaje) {
         super(mensaje);
     }
 }

@@ -1,4 +1,4 @@
-package securevault.common.transport;
+package securevault.common.transporte;
 
 import org.junit.Test;
 import static org.junit.Assert.assertTrue;

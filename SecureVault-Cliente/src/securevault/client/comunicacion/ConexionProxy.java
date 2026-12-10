@@ -20,10 +20,10 @@ import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.ResultadoOperacion.Estado;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
-import securevault.common.transport.ConfiguracionTls;
-import securevault.common.transport.DiagnosticoFallo;
-import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.TransporteTls;
+import securevault.common.transporte.ConfiguracionTls;
+import securevault.common.transporte.DiagnosticoFallo;
+import securevault.common.transporte.PlazoConexion;
+import securevault.common.transporte.TransporteTls;
 
 /** Transporte inicial para la futura interfaz JavaFX; no realiza autenticacion local. */
 public final class ConexionProxy {

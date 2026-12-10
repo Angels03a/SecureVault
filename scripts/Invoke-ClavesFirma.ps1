@@ -21,7 +21,7 @@ foreach ($ruta in @('SecureVault-Cliente\src\securevault\client\seguridad\Custod
         'SecureVault-Core\src\securevault\core\seguridad\RegistroClavesFirma.java',
         'SecureVault-Core\src\securevault\core\seguridad\AnclaClavesFirma.java',
         'SecureVault-Core\src\securevault\core\seguridad\ArchivosClavesFirma.java',
-        'tools\securevault\core\seguridad\AprovisionarClavesFirma.java')) {
+        'tools\securevault\core\seguridad\AprovisionamientoClavesFirma.java')) {
     $sources += Join-Path $root $ruta
 }
 $output = Join-Path ([IO.Path]::GetTempPath()) ('SecureVault-Claves-' + [Guid]::NewGuid().ToString('N'))
@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 try {
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de aprovisionamiento.' }
-    & $java -cp $output securevault.core.seguridad.AprovisionarClavesFirma $Operacion @Argumentos
+    & $java -cp $output securevault.core.seguridad.AprovisionamientoClavesFirma $Operacion @Argumentos
     if ($LASTEXITCODE -ne 0) { throw 'La operacion administrativa no fue confirmada.' }
 } finally {
     Remove-Item -LiteralPath $output -Recurse -Force

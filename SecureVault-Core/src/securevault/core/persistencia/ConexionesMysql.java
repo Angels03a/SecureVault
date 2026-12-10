@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
+import securevault.common.transporte.DiagnosticoFallo;
 
 /** Configuracion exclusiva del Core; nunca acepta destinos JDBC de una solicitud. */
 public final class ConexionesMysql {
@@ -44,7 +44,7 @@ public final class ConexionesMysql {
         boolean esProduccion = "securevault".equals(esquema) && "sv_core".equals(usuario);
         boolean esPrueba = "securevault_pruebas".equals(esquema) && "sv_core_prueba".equals(usuario);
         if (!esProduccion && !esPrueba) {
-            throw new ConfiguracionInvalidaException("Cuenta o esquema de Core invalido");
+            throw new ExcepcionConfiguracionInvalida("Cuenta o esquema de Core invalido");
         }
         int puerto = ConfiguracionEntorno.obtenerPuertoObligatorio("SV_DB_PORT");
         return new ConexionesMysql(esquema, puerto, propiedades(usuario));
@@ -53,7 +53,7 @@ public final class ConexionesMysql {
     static Properties propiedades(String usuario) {
         Path confianza = Paths.get(ConfiguracionEntorno.obtenerValorObligatorio("SV_DB_TRUSTSTORE"));
         if (!Files.isRegularFile(confianza)) {
-            throw new ConfiguracionInvalidaException("Almacen de confianza MySQL no disponible");
+            throw new ExcepcionConfiguracionInvalida("Almacen de confianza MySQL no disponible");
         }
         Properties propiedades = new Properties();
         propiedades.setProperty("user", usuario);

@@ -16,7 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** Valida sintaxis JSON y metadatos sin convertir valores sensibles del payload a String. */
+/** Valida sintaxis JSON y metadatos sin convertir valores sensibles de la carga JSON a String. */
 final class AnalizadorJson {
     private static final int MAX_PROFUNDIDAD = 12;
     private static final int MAX_CAMPOS = 128;
@@ -33,18 +33,20 @@ final class AnalizadorJson {
     private AccionProtocolo accion;
     private boolean tieneToken;
     private boolean tieneVersion;
-    private boolean tienePayload;
+    private boolean tieneCarga;
     private boolean esLecturaAcceso;
     private boolean esLecturaSesion;
-    private boolean tieneCamposPayload;
+    private boolean tieneCamposCarga;
     private char[] tokenSesion;
     private String nombreUsuario;
     private String identificadorVerificacion;
     private char[] contrasena;
     private char[] codigoTotp;
     private CargaOrdenJson cargaOrden;
-    private int inicioPayload;
+    private int inicioCarga;
     private boolean esLecturaConsulta;
+    private boolean esLecturaAuditoria;
+    private String cursorAuditoria = "";
     private boolean esLecturaDecision;
     private UUID ordenDecision;
     private byte[] hashDecision;
@@ -73,12 +75,13 @@ final class AnalizadorJson {
         leerObjeto(1);
         omitirEspacios();
         ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
-        if (esValido && posicion == entrada.length && tieneVersion && identificador != null
-                && accion != null && tienePayload && tieneToken == accion.requiereToken()) {
+        if (esSolicitudCompleta()) {
             if (accion.esConsultaOrden()) {
                 solicitud = interpretarConsulta();
             } else if (accion.esDecisionOrden()) {
                 solicitud = interpretarDecision();
+            } else if (accion == AccionProtocolo.AUDIT) {
+                solicitud = interpretarAuditoria();
             } else {
                 solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, accion));
             }
@@ -86,8 +89,33 @@ final class AnalizadorJson {
         return solicitud;
     }
 
+    private boolean esSolicitudCompleta() {
+        return esValido && posicion == entrada.length && tieneVersion && identificador != null
+                && accion != null && tieneCarga && tieneToken == accion.requiereToken();
+    }
+
+    private ResultadoOperacion<SolicitudTransporte> interpretarAuditoria() {
+        posicion = inicioCarga;
+        esLecturaAuditoria = true;
+        leerObjeto(2);
+        ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
+        ResultadoOperacion<ConsultaAuditoria> consulta = ConsultaAuditoria.interpretar(cursorAuditoria);
+        if (esValido && consulta.esAceptado()) {
+            solicitud = ResultadoOperacion.aceptado(new SolicitudTransporte(identificador, consulta.obtenerValor()));
+        }
+        return solicitud;
+    }
+
+    private void leerCampoAuditoria(String nombre) {
+        if ("cursor".equals(nombre)) {
+            cursorAuditoria = leerCadena(ConsultaAuditoria.CARACTERES_CURSOR);
+        } else {
+            esValido = false;
+        }
+    }
+
     private ResultadoOperacion<SolicitudTransporte> interpretarDecision() {
-        posicion = inicioPayload;
+        posicion = inicioCarga;
         esLecturaDecision = true;
         ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
         try {
@@ -191,8 +219,8 @@ final class AnalizadorJson {
     }
 
     private ResultadoOperacion<SolicitudTransporte> interpretarConsulta() {
-        // Releer solo el payload ya validado: el orden de campos de la raiz no altera el esquema.
-        posicion = inicioPayload;
+        // Releer solo la carga JSON ya validada: el orden de campos de la raiz no altera el esquema.
+        posicion = inicioCarga;
         esLecturaConsulta = true;
         leerObjeto(2);
         ResultadoOperacion<SolicitudTransporte> solicitud = ResultadoOperacion.rechazado();
@@ -271,7 +299,7 @@ final class AnalizadorJson {
         try {
             ResultadoOperacion<SolicitudTransporte> transporte = interpretarSolicitud();
             if (transporte.esAceptado() && accion.requiereToken()
-                    && (accion != AccionProtocolo.LOGOUT || !tieneCamposPayload)) {
+                    && (accion != AccionProtocolo.LOGOUT || !tieneCamposCarga)) {
                 solicitud = ResultadoOperacion.aceptado(new SolicitudSesion(transporte.obtenerValor(),
                         tokenSesion, null, codigoTotp));
                 tokenSesion = null;
@@ -316,7 +344,7 @@ final class AnalizadorJson {
             try {
                 leerObjeto(1);
                 omitirEspacios();
-                if (esValido && posicion == entrada.length && tieneVersion && tienePayload && esCodigoOk
+                if (esValido && posicion == entrada.length && tieneVersion && tieneCarga && esCodigoOk
                         && solicitud.obtenerIdentificadorSolicitud().equals(identificador)) {
                     respuesta = construirRespuestaConsulta();
                 }
@@ -388,7 +416,7 @@ final class AnalizadorJson {
                 break;
             case "payload":
                 leerObjeto(2);
-                tienePayload = esValido;
+                tieneCarga = esValido;
                 break;
             default:
                 esValido = false;
@@ -464,11 +492,11 @@ final class AnalizadorJson {
 
     private ResultadoOperacion<SolicitudAutenticacion> construirSolicitudAcceso() {
         ResultadoOperacion<SolicitudAutenticacion> solicitud = ResultadoOperacion.rechazado();
-        if (accion == AccionProtocolo.LOGIN && esPayloadLoginValido()) {
+        if (accion == AccionProtocolo.LOGIN && esCargaLoginValida()) {
             solicitud = ResultadoOperacion.aceptado(
                     new SolicitudAutenticacion(identificador, accion, nombreUsuario, contrasena));
             contrasena = null;
-        } else if (accion == AccionProtocolo.MFA_VERIFY && esPayloadMfaValido()) {
+        } else if (accion == AccionProtocolo.MFA_VERIFY && esCargaMfaValida()) {
             solicitud = ResultadoOperacion.aceptado(
                     new SolicitudAutenticacion(identificador, accion, identificadorVerificacion, codigoTotp));
             codigoTotp = null;
@@ -476,13 +504,13 @@ final class AnalizadorJson {
         return solicitud;
     }
 
-    private boolean esPayloadLoginValido() {
+    private boolean esCargaLoginValida() {
         return nombreUsuario != null && nombreUsuario.matches("[A-Za-z0-9._-]{3,64}")
                 && contrasena != null && contrasena.length > 0
                 && identificadorVerificacion == null && codigoTotp == null;
     }
 
-    private boolean esPayloadMfaValido() {
+    private boolean esCargaMfaValida() {
         boolean valido = identificadorVerificacion != null && identificadorVerificacion.matches("[0-9a-f]{32}")
                 && codigoTotp != null && codigoTotp.length == 6 && nombreUsuario == null && contrasena == null;
         if (valido) {
@@ -533,17 +561,25 @@ final class AnalizadorJson {
             }
         } else if (profundidad == 1) {
             leerCampoRaiz(nombre);
-        } else if (esLecturaDecision) {
+        } else {
+            interpretarCampoCarga(nombre, profundidad);
+        }
+    }
+
+    private void interpretarCampoCarga(String nombre, int profundidad) {
+        if (esLecturaDecision) {
             leerCampoDecision(nombre);
         } else if (esLecturaConsulta) {
             leerCampoConsulta(nombre);
+        } else if (esLecturaAuditoria) {
+            leerCampoAuditoria(nombre);
         } else if (esLecturaAcceso && profundidad == 2) {
             leerCampoAcceso(nombre);
         } else if (cargaOrden != null) {
             leerCampoFinanciero(nombre, profundidad);
         } else {
             if (profundidad == 2) {
-                tieneCamposPayload = true;
+                tieneCamposCarga = true;
             }
             leerValor(profundidad);
         }
@@ -624,9 +660,9 @@ final class AnalizadorJson {
                 esValido = esValido && longitudCadena > 0;
                 break;
             case "payload":
-                inicioPayload = posicion;
+                inicioCarga = posicion;
                 leerObjeto(2);
-                tienePayload = esValido;
+                tieneCarga = esValido;
                 break;
             default:
                 esValido = false;

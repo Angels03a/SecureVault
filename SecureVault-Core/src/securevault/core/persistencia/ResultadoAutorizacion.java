@@ -10,7 +10,7 @@ import securevault.common.protocolo.ResultadoOperacion;
 /** Resultado interno y propietario exclusivo de una respuesta autorizada, aun no necesariamente confirmada. */
 final class ResultadoAutorizacion implements AutoCloseable {
     private final CodigoRespuesta codigo;
-    private byte[] respuestaPayload;
+    private byte[] contenidoRespuesta;
     private boolean esConfirmado;
 
     ResultadoAutorizacion(CodigoRespuesta codigo) {
@@ -21,16 +21,16 @@ final class ResultadoAutorizacion implements AutoCloseable {
     }
 
     /** El llamador cede la propiedad del arreglo. No implica commit. */
-    ResultadoAutorizacion(byte[] respuestaPayload) {
-        if (respuestaPayload == null || respuestaPayload.length == 0
-                || respuestaPayload.length > LimitesProtocolo.MAX_BYTES_RESPUESTA_RESPALDO) {
-            if (respuestaPayload != null) {
-                Arrays.fill(respuestaPayload, (byte) 0);
+    ResultadoAutorizacion(byte[] contenidoRespuesta) {
+        if (contenidoRespuesta == null || contenidoRespuesta.length == 0
+                || contenidoRespuesta.length > LimitesProtocolo.MAX_BYTES_RESPUESTA_RESPALDO) {
+            if (contenidoRespuesta != null) {
+                Arrays.fill(contenidoRespuesta, (byte) 0);
             }
             throw new IllegalArgumentException("Respuesta autorizada fuera del limite");
         }
         codigo = CodigoRespuesta.OK;
-        this.respuestaPayload = respuestaPayload;
+        this.contenidoRespuesta = contenidoRespuesta;
     }
 
     CodigoRespuesta obtenerCodigo() {
@@ -39,8 +39,8 @@ final class ResultadoAutorizacion implements AutoCloseable {
 
     ResultadoOperacion<byte[]> calcularDigestConsulta() throws NoSuchAlgorithmException {
         ResultadoOperacion<byte[]> digest = ResultadoOperacion.rechazado();
-        if (respuestaPayload != null) {
-            digest = ResultadoOperacion.aceptado(MessageDigest.getInstance("SHA-256").digest(respuestaPayload));
+        if (contenidoRespuesta != null) {
+            digest = ResultadoOperacion.aceptado(MessageDigest.getInstance("SHA-256").digest(contenidoRespuesta));
         }
         return digest;
     }
@@ -54,8 +54,8 @@ final class ResultadoAutorizacion implements AutoCloseable {
     ResultadoOperacion<byte[]> transferirRespuesta() {
         byte[] contenido = null;
         if (esConfirmado) {
-            contenido = respuestaPayload;
-            respuestaPayload = null;
+            contenido = contenidoRespuesta;
+            contenidoRespuesta = null;
         }
         return ResultadoOperacion.desdeTransferencia(contenido);
     }
@@ -63,9 +63,9 @@ final class ResultadoAutorizacion implements AutoCloseable {
     @Override
     public void close() {
         esConfirmado = false;
-        if (respuestaPayload != null) {
-            Arrays.fill(respuestaPayload, (byte) 0);
-            respuestaPayload = null;
+        if (contenidoRespuesta != null) {
+            Arrays.fill(contenidoRespuesta, (byte) 0);
+            contenidoRespuesta = null;
         }
     }
 }

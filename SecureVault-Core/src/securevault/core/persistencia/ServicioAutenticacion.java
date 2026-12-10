@@ -14,7 +14,7 @@ import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudAutenticacion;
 import securevault.common.seguridad.CredencialLecturaUnica;
-import securevault.common.transport.DiagnosticoFallo;
+import securevault.common.transporte.DiagnosticoFallo;
 import securevault.core.seguridad.CifradoReposo;
 import securevault.core.seguridad.DerivadorContrasenas;
 import securevault.core.persistencia.ResultadoAutenticacion.Estado;
@@ -32,13 +32,21 @@ final class ServicioAutenticacion {
 
     ServicioAutenticacion(ConexionesMysql conexiones, CifradoReposo cifradoReposo,
             UUID identificadorInstalacion, Clock reloj) {
+        this(conexiones, cifradoReposo, new BitacoraSeguridadJdbc(identificadorInstalacion), reloj);
+    }
+
+    ServicioAutenticacion(ConexionesMysql conexiones, CifradoReposo cifradoReposo,
+            BitacoraSeguridadJdbc bitacora, Clock reloj) {
         if (conexiones == null || cifradoReposo == null || reloj == null) {
             throw new IllegalArgumentException("Configuracion de autenticacion incompleta");
         }
         this.conexiones = conexiones;
         this.cifradoReposo = cifradoReposo;
         this.reloj = reloj;
-        bitacora = new BitacoraSeguridadJdbc(identificadorInstalacion);
+        if (bitacora == null) {
+            throw new IllegalArgumentException("Bitacora requerida");
+        }
+        this.bitacora = bitacora;
     }
 
     /** La admision por IP debe ocurrir antes de llamar. El resultado se entrega solo tras commit y cierre. */

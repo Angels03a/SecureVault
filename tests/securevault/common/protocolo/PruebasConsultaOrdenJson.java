@@ -46,7 +46,7 @@ public final class PruebasConsultaOrdenJson {
     }
 
     @Test
-    public void interpretar_detalleConPayloadAntesDeAccion_acepta() {
+    public void interpretar_detalleConCargaAntesDeAccion_acepta() {
         String cuerpo = "{\"payload\":{\"orderId\":\"" + ORDEN + "\"},\"version\":1,\"requestId\":\""
                 + SOLICITUD + "\",\"action\":\"GET_ORDER\",\"token\":\"" + TOKEN + "\"}";
         SolicitudTransporte solicitud = obtener(SolicitudTransporte.interpretar(bytes(cuerpo)));
@@ -219,7 +219,7 @@ public final class PruebasConsultaOrdenJson {
     }
 
     @Test
-    public void interpretarTransporte_paginaValida_conservaPayload() {
+    public void interpretarTransporte_paginaValida_conservaCarga() {
         SolicitudTransporte solicitud = crearSolicitud(obtener(ConsultaOrden.crearListado("")));
         byte[] trama = RespuestaConsultaOrden.codificarPagina(solicitud, Collections.singletonList(ORDEN));
         try (RespuestaTransporte respuesta = obtener(RespuestaTransporte.interpretar(trama, solicitud))) {
@@ -230,7 +230,7 @@ public final class PruebasConsultaOrdenJson {
     }
 
     @Test
-    public void interpretarTransporte_rechazoConsulta_noIncluyePayload() {
+    public void interpretarTransporte_rechazoConsulta_noIncluyeCarga() {
         SolicitudTransporte solicitud = crearSolicitud(obtener(ConsultaOrden.crearDetalle(ORDEN)));
         byte[] trama = solicitud.crearRespuestaRechazo(CodigoRespuesta.FORBIDDEN);
         try (RespuestaTransporte respuesta = obtener(RespuestaTransporte.interpretar(trama, solicitud))) {
@@ -248,7 +248,7 @@ public final class PruebasConsultaOrdenJson {
     }
 
     @Test
-    public void interpretarTransporte_rechazoConPayloadManipulado_rechaza() {
+    public void interpretarTransporte_rechazoConCargaManipulada_rechaza() {
         SolicitudTransporte solicitud = crearSolicitud(obtener(ConsultaOrden.crearListado("")));
         byte[] trama = bytes("{\"version\":1,\"requestId\":\"" + SOLICITUD
                 + "\",\"code\":\"FORBIDDEN\",\"payload\":{\"orderIds\":[]}}");
@@ -323,9 +323,9 @@ public final class PruebasConsultaOrdenJson {
         return new SolicitudTransporte(SOLICITUD, consulta.obtenerAccion(), consulta);
     }
 
-    private static void rechazarSolicitud(AccionProtocolo accion, String payload) {
+    private static void rechazarSolicitud(AccionProtocolo accion, String cargaJson) {
         String trama = "{\"version\":1,\"requestId\":\"" + SOLICITUD + "\",\"action\":\"" + accion.name()
-                + "\",\"token\":\"" + TOKEN + "\",\"payload\":" + payload + "}";
+                + "\",\"token\":\"" + TOKEN + "\",\"payload\":" + cargaJson + "}";
         assertFalse(SolicitudTransporte.interpretar(bytes(trama)).esAceptado());
     }
 

@@ -13,20 +13,52 @@ final class BitacoraSeguridadJdbc {
     private static final int BYTES_HASH = 32;
     private static final int EVENTOS_POR_PAGINA = 128;
     private final UUID identificadorInstalacion;
+    private final AnclajeBitacora anclaje;
 
     BitacoraSeguridadJdbc(UUID identificadorInstalacion) {
+        this(identificadorInstalacion, null);
+    }
+
+    BitacoraSeguridadJdbc(UUID identificadorInstalacion, AnclajeBitacora anclaje) {
         if (identificadorInstalacion == null) {
             throw new IllegalArgumentException("Identificador de instalacion requerido");
         }
         this.identificadorInstalacion = identificadorInstalacion;
+        this.anclaje = anclaje;
     }
 
     void registrar(Connection conexion, EventoBitacora evento) throws SQLException, GeneralSecurityException {
+        CabezaBitacora cabeza = obtenerCabezaVerificada(conexion);
+        if (anclaje != null) {
+            anclaje.exigirPrefijo(conexion, cabeza);
+        }
+        CabezaBitacora nueva = insertarEvento(conexion, evento, cabeza);
+        actualizarCabeza(conexion, nueva);
+    }
+
+    CabezaBitacora obtenerCabezaVerificada(Connection conexion) throws SQLException, GeneralSecurityException {
         exigirTransaccion(conexion);
         CabezaBitacora cabeza = bloquearCabeza(conexion);
         verificarCadena(conexion, cabeza);
-        CabezaBitacora nueva = insertarEvento(conexion, evento, cabeza);
-        actualizarCabeza(conexion, nueva);
+        return cabeza;
+    }
+
+    /** Solo despues de verificar la cadena con la cabeza bloqueada en la misma transaccion. */
+    byte[] obtenerHashPrefijo(Connection conexion, long secuencia) throws SQLException, GeneralSecurityException {
+        byte[] hash = new byte[BYTES_HASH];
+        if (secuencia > 0) {
+            try (PreparedStatement consulta = conexion.prepareStatement(
+                    "SELECT hash_evento FROM bitacora_seguridad WHERE secuencia=?")) {
+                consulta.setLong(1, secuencia);
+                try (ResultSet filas = consulta.executeQuery()) {
+                    if (!filas.next()) {
+                        throw new GeneralSecurityException("Prefijo de bitacora ausente");
+                    }
+                    hash = filas.getBytes(1);
+                }
+            }
+        }
+        return hash;
     }
 
     private static void exigirTransaccion(Connection conexion) throws SQLException {
@@ -166,7 +198,7 @@ final class BitacoraSeguridadJdbc {
         }
     }
 
-    private static final class CabezaBitacora {
+    static final class CabezaBitacora {
         private final long secuencia;
         private final byte[] hash;
 
@@ -175,7 +207,15 @@ final class BitacoraSeguridadJdbc {
                 throw new IllegalArgumentException("Cabeza de bitacora invalida");
             }
             this.secuencia = secuencia;
-            this.hash = hash;
+            this.hash = hash.clone();
+        }
+
+        long obtenerSecuencia() {
+            return secuencia;
+        }
+
+        byte[] copiarHash() {
+            return hash.clone();
         }
     }
 }

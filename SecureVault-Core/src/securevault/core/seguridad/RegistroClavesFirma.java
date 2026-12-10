@@ -122,7 +122,7 @@ public final class RegistroClavesFirma {
         return esExclusiva;
     }
 
-    /** Bloquea el uso de un snapshot si el administrador cambio o perdio su ancla. */
+    /** Bloquea el uso de un manifiesto cargado si el administrador cambio o perdio su ancla. */
     public boolean sigueInstalado() throws IOException {
         return anclaInstalada != null && anclaInstalada.coincide(this);
     }

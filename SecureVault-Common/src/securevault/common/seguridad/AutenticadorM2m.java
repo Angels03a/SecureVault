@@ -12,7 +12,7 @@ import java.util.Base64;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.LimitesProtocolo;
 
 public final class AutenticadorM2m {
@@ -47,7 +47,7 @@ public final class AutenticadorM2m {
         String identificadorClaveM2m = ConfiguracionEntorno.obtenerValorObligatorio("SV_M2M_AKID");
         String claveCompartidaBase64 = ConfiguracionEntorno.obtenerValorObligatorio("SV_M2M_PSK_BASE64");
         if (!claveCompartidaBase64.matches("[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")) {
-            throw new ConfiguracionInvalidaException("Formato PSK invalido");
+            throw new ExcepcionConfiguracionInvalida("Formato PSK invalido");
         }
         byte[] claveCompartida = Base64.getDecoder().decode(claveCompartidaBase64);
         AutenticadorM2m autenticador;

@@ -106,17 +106,17 @@ public final class AnclaClavesFirma {
     }
 
     private void reemplazar(byte[] contenido) throws IOException {
-        Path temporal = Files.createTempFile(archivo.getParent(), "ancla-", ".tmp");
+        Path archivoTemporal = Files.createTempFile(archivo.getParent(), "ancla-", ".tmp");
         try {
-            try (FileChannel destino = FileChannel.open(temporal, StandardOpenOption.WRITE,
+            try (FileChannel destino = FileChannel.open(archivoTemporal, StandardOpenOption.WRITE,
                     LinkOption.NOFOLLOW_LINKS)) {
                 escribir(destino, contenido);
             }
             // No degradar a una sustitucion no atomica si el sistema de archivos no la ofrece.
-            Files.move(temporal, archivo, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(archivoTemporal, archivo, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException excepcion) {
             try {
-                Files.deleteIfExists(temporal);
+                Files.deleteIfExists(archivoTemporal);
             } catch (IOException | RuntimeException falloLimpieza) {
                 excepcion.addSuppressed(falloLimpieza);
             }

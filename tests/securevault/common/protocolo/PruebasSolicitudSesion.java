@@ -83,7 +83,7 @@ public final class PruebasSolicitudSesion {
     }
 
     @Test
-    public void interpretar_payloadAntesDeAccion_reconoceLogout() {
+    public void interpretar_cargaAntesDeAccion_reconoceLogout() {
         byte[] cuerpo = ("{\"payload\":{},\"token\":\"" + TOKEN + "\",\"action\":\"LOGOUT\",\"requestId\":\""
                 + solicitud + "\",\"version\":1}").getBytes(StandardCharsets.US_ASCII);
         try {
@@ -129,14 +129,14 @@ public final class PruebasSolicitudSesion {
     }
 
     @Test
-    public void interpretar_logoutConRequestIdAjeno_rechaza() {
+    public void interpretar_logoutConIdentificadorSolicitudAjeno_rechaza() {
         SolicitudTransporte logout = new SolicitudTransporte(solicitud, AccionProtocolo.LOGOUT);
         assertFalse(RespuestaTransporte.interpretar(RespuestaTransporte.crearCierreSesion(logout),
                 new SolicitudTransporte(UUID.randomUUID(), AccionProtocolo.LOGOUT)).esAceptado());
     }
 
     @Test
-    public void interpretar_logoutConPayloadExtra_rechaza() {
+    public void interpretar_logoutConCargaExtra_rechaza() {
         SolicitudTransporte logout = new SolicitudTransporte(solicitud, AccionProtocolo.LOGOUT);
         byte[] respuesta = ("{\"version\":1,\"requestId\":\"" + solicitud + "\",\"code\":\"OK\",\"payload\":{}}")
                 .getBytes(StandardCharsets.US_ASCII);

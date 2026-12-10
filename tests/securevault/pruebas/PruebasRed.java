@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Iterator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -40,14 +41,14 @@ import securevault.common.protocolo.ResultadoLecturaTrama;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.transport.IdentidadTls;
-import securevault.common.transport.TransporteTls;
+import securevault.common.transporte.IdentidadTls;
+import securevault.common.transporte.TransporteTls;
 
 /** Pruebas de los procesos reales con certificados y PSK efimeros. */
 public final class PruebasRed {
     private static final Logger REGISTRO = Logger.getLogger(PruebasRed.class.getName());
     private static final String HOST = "127.0.0.1";
-    private static final String AKID = "pruebas-red";
+    private static final String IDENTIFICADOR_CLAVE_M2M = "pruebas-red";
     private static final byte[] CUERPO = ("{\"version\":1,\"requestId\":\"12345678-1234-1234-1234-123456789abc\","
             + "\"action\":\"LOGIN\",\"payload\":{\"usuario\":\"prueba\",\"contrasena\":\"ficticia\"}}")
             .getBytes(StandardCharsets.UTF_8);
@@ -59,7 +60,8 @@ public final class PruebasRed {
     private final byte[] claveReposo = new byte[32];
     private final byte[] claveJwtPrueba = new byte[32];
     private boolean esPruebaAutenticacion;
-    private final String kidReposo = "aes-prueba-" + java.util.UUID.randomUUID().toString();
+    private Map<String, String> configuracionFinanzas;
+    private final String identificadorClaveReposo = "aes-prueba-" + java.util.UUID.randomUUID().toString();
     private AutenticadorM2m autenticador;
     private final CodificadorTramas tramas = new CodificadorTramas(LimitesProtocolo.MAX_BYTES_TRAMA_M2M);
     private Process core;
@@ -87,7 +89,7 @@ public final class PruebasRed {
         aleatorio.nextBytes(psk);
         aleatorio.nextBytes(claveReposo);
         aleatorio.nextBytes(claveJwtPrueba);
-        autenticador = new AutenticadorM2m(AKID, psk, Clock.systemUTC());
+        autenticador = new AutenticadorM2m(IDENTIFICADOR_CLAVE_M2M, psk, Clock.systemUTC());
         core = iniciarProceso(false);
         esperarEscucha(core, puertoCore);
         proxy = iniciarProceso(true);
@@ -295,11 +297,15 @@ public final class PruebasRed {
     }
 
     private Process iniciarProceso(boolean esProxy) throws IOException {
-        String clase = "securevault.core.CoreMain";
-        String log = "core-" + nombrePrueba.getMethodName() + ".log";
+        String clase = "securevault.core.ServidorCentral";
+        String etiqueta = nombrePrueba.getMethodName();
+        if (etiqueta == null) {
+            etiqueta = identificadorClaveReposo;
+        }
+        String log = "core-" + etiqueta + ".log";
         if (esProxy) {
-            clase = "securevault.proxy.ProxyMain";
-            log = "proxy-" + nombrePrueba.getMethodName() + ".log";
+            clase = "securevault.proxy.ProxyPerimetral";
+            log = "proxy-" + etiqueta + ".log";
         }
         Path ejecutableJava = Paths.get(System.getProperty("java.home"), "bin", "java");
         ProcessBuilder constructor = new ProcessBuilder(ejecutableJava.toString(), "-cp",
@@ -311,7 +317,7 @@ public final class PruebasRed {
                 nombres.remove();
             }
         }
-        entorno.put("SV_M2M_AKID", AKID);
+        entorno.put("SV_M2M_AKID", IDENTIFICADOR_CLAVE_M2M);
         entorno.put("SV_M2M_PSK_BASE64", Base64.getEncoder().encodeToString(psk));
         entorno.put("SV_CORE_PORT", Integer.toString(puertoCore));
         if (esProxy) {
@@ -349,7 +355,7 @@ public final class PruebasRed {
         if (esPruebaAutenticacion) {
             configurarAutenticacionHumana(entorno);
         } else {
-            entorno.put("SV_AES_KID", kidReposo);
+            entorno.put("SV_AES_KID", identificadorClaveReposo);
             entorno.put("SV_AES_KEY_BASE64", Base64.getEncoder().encodeToString(claveReposo));
         }
     }
@@ -365,6 +371,25 @@ public final class PruebasRed {
         entorno.put("SV_AUTH_ENABLED", "true");
         entorno.put("SV_INSTALLATION_ID", "00000000-0000-4000-8000-000000000001");
         entorno.put("SV_JWT_KEY_BASE64", Base64.getEncoder().encodeToString(claveJwtPrueba));
+        if (configuracionFinanzas != null) {
+            entorno.putAll(configuracionFinanzas);
+        }
+    }
+
+    /** Arranque de laboratorio con registro financiero y clave de sesion sinteticos, exclusivos del Core. */
+    public ConexionProxy iniciarFinanzas(Map<String, String> configuracion)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        esPruebaAutenticacion = true;
+        configuracionFinanzas = new HashMap<>(configuracion);
+        ConexionProxy cliente;
+        try {
+            preparar();
+            cliente = new ConexionProxy(TransporteTls.crearCliente(certificado("proxy-server")),
+                    new InetSocketAddress(HOST, puertoProxy));
+        } finally {
+            configuracionFinanzas.clear();
+        }
+        return cliente;
     }
 
     /** Prueba interactiva exclusiva del laboratorio; no se ejecuta en JUnit ni se guardan credenciales. */

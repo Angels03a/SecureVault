@@ -15,7 +15,7 @@ import securevault.common.dominio.OrdenCanonica;
 import securevault.common.dominio.OrdenFirmada;
 import securevault.common.dominio.RespaldoCanonico;
 
-/** Payload de consulta validado y correlacionado; los datos binarios son de propiedad exclusiva. */
+/** Carga JSON de consulta validado y correlacionado; los datos binarios son de propiedad exclusiva. */
 public final class RespuestaConsultaOrden implements AutoCloseable {
     private final List<UUID> pagina;
     private final OrdenCanonica detalle;

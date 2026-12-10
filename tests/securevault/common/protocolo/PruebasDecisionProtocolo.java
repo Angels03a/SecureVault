@@ -141,7 +141,7 @@ public final class PruebasDecisionProtocolo {
     }
 
     @Test
-    public void interpretar_desafioConOtroRequest_rechaza() {
+    public void interpretar_desafioConOtraSolicitud_rechaza() {
         SolicitudTransporte transporte = transporteDesafio();
         DesafioDecision desafio = obtener(DesafioDecision.crear(DESAFIO, SESION, 1, 1234567890L));
         String respuesta = new String(RespuestaTransporte.crearDesafioDecision(transporte, desafio),

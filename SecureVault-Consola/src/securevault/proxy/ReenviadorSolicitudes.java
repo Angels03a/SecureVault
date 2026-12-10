@@ -16,8 +16,8 @@ import securevault.common.protocolo.ResultadoLecturaTrama;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.TransporteTls;
+import securevault.common.transporte.PlazoConexion;
+import securevault.common.transporte.TransporteTls;
 import securevault.proxy.seguridad.LimitadorIp;
 
 final class ReenviadorSolicitudes {

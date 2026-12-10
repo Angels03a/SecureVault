@@ -4,6 +4,8 @@ import java.io.Console;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -22,6 +24,10 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Properties;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.List;
+import java.util.function.Function;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -41,6 +47,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -48,13 +55,19 @@ import securevault.common.configuracion.ConfiguracionEntorno;
 import securevault.common.dominio.DecisionCanonica;
 import securevault.common.dominio.DecisionFirmada;
 import securevault.common.dominio.Monto;
+import securevault.common.dominio.EstadoFirmaConsultada;
 import securevault.common.dominio.OrdenCanonica;
 import securevault.common.dominio.RespaldoCanonico;
 import securevault.common.protocolo.CodigoRespuesta;
+import securevault.common.protocolo.ConsultaAuditoria;
+import securevault.common.protocolo.ConsultaOrden;
+import securevault.common.protocolo.RespuestaConsultaOrden;
+import securevault.common.protocolo.PaginaAuditoria;
 import securevault.common.protocolo.DesafioDecision;
 import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudDecision;
+import securevault.common.protocolo.SolicitudAutenticacion;
 import securevault.common.protocolo.SolicitudSesion;
 import securevault.common.protocolo.SolicitudTransporte;
 import securevault.common.seguridad.ClavePublicaFirma;
@@ -64,11 +77,12 @@ import securevault.common.seguridad.ManifiestoClavesFirma;
 import securevault.core.seguridad.AnclaClavesFirma;
 import securevault.core.seguridad.CampoCifrado;
 import securevault.core.seguridad.CifradoReposo;
+import securevault.core.seguridad.DerivadorContrasenas;
 import securevault.core.seguridad.RegistroClavesFirma;
 import securevault.core.seguridad.ServicioTokenSesion;
 import securevault.core.seguridad.VerificadorTotp;
 
-/** La cuenta sintetica se desactiva al finalizar; no se borra evidencia financiera ni se usa el TOTP del operador. */
+/** Las cuentas sinteticas se desactivan al finalizar; no se borra evidencia ni se usan secretos reales. */
 public final class PruebasResolucionOrdenJdbc {
     private static final byte[] CONTENIDO = "%PDF-1.4\n".getBytes(StandardCharsets.US_ASCII);
     private static Connection administracion;
@@ -76,6 +90,7 @@ public final class PruebasResolucionOrdenJdbc {
     private static KeyPair claveOperador;
     private static KeyPair claveSupervisor;
     private final UUID supervisor = UUID.randomUUID();
+    private final String identificadorClaveOperador = "operador-" + UUID.randomUUID();
     private final UUID orden = UUID.randomUUID();
     private final UUID respaldo = UUID.randomUUID();
     private final byte[] semilla = new byte[20];
@@ -92,6 +107,13 @@ public final class PruebasResolucionOrdenJdbc {
     private OrdenCanonica original;
     private byte[] firmaOriginal;
     private String tokenSupervisor;
+    private Function<byte[], RespuestaTransporte> transporteRed;
+    private boolean esIntegracionRed;
+    private boolean esOperadorProvisionado;
+    private final byte[] semillaOperadorRed = new byte[20];
+    private char[] contrasenaOperadorRed = new char[0];
+    private char[] contrasenaSupervisorRed = new char[0];
+    private String tokenOperadorRed;
     @Rule
     public TemporaryFolder directorio = new TemporaryFolder();
 
@@ -129,38 +151,67 @@ public final class PruebasResolucionOrdenJdbc {
 
     @Before
     public void preparar() throws SQLException, IOException, GeneralSecurityException {
+        prepararDatos();
+        crearOrden();
+    }
+
+    private void prepararDatos() throws SQLException, IOException, GeneralSecurityException {
         conexiones = ConexionesMysql.cargar();
         instalacion = UUID.fromString(System.getenv("SV_INSTALLATION_ID"));
         reloj = Clock.fixed(Instant.now(), ZoneOffset.UTC);
-        cifrado = CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
-        operador = consultarOperador();
-        aprovisionarSupervisor();
-        registro = crearRegistro();
-        byte[] clave = new byte[32];
-        new SecureRandom().nextBytes(clave);
-        try {
-            tokens = new ServicioTokenSesion(clave, reloj);
-        } finally {
-            Arrays.fill(clave, (byte) 0);
+        if (esIntegracionRed) {
+            reloj = Clock.systemUTC();
         }
-        repositorio = new RepositorioOrdenesJdbc(cifrado);
-        acceso = crearAcceso(instalacion);
-        tokenSupervisor = tokens.emitir(supervisor);
-        crearOrden();
+        cifrado = CifradoReposo.cargar(new RegistroIvJdbc(conexiones));
+        if (esIntegracionRed) {
+            operador = UUID.randomUUID();
+            contrasenaOperadorRed = aprovisionarCuenta(operador, "OPERADOR", semillaOperadorRed);
+            esOperadorProvisionado = true;
+        } else {
+            operador = consultarOperador();
+        }
+        contrasenaSupervisorRed = aprovisionarCuenta(supervisor, "SUPERVISOR", semilla);
+        esProvisionado = true;
+        registro = crearRegistro();
+        if (!esIntegracionRed) {
+            byte[] clave = new byte[32];
+            new SecureRandom().nextBytes(clave);
+            try {
+                tokens = new ServicioTokenSesion(clave, reloj);
+            } finally {
+                Arrays.fill(clave, (byte) 0);
+            }
+            repositorio = new RepositorioOrdenesJdbc(cifrado);
+            acceso = crearAcceso(instalacion);
+            tokenSupervisor = tokens.emitir(supervisor);
+        }
     }
 
     @After
     public void desactivarSupervisor() throws SQLException {
         try {
             if (esProvisionado) {
-                try (PreparedStatement cambio = administracion.prepareStatement(
-                        "UPDATE usuarios SET activo=FALSE WHERE id=?")) {
-                    cambio.setString(1, supervisor.toString());
-                    assertEquals(1, cambio.executeUpdate());
-                }
+                desactivarCuenta(supervisor);
             }
         } finally {
-            Arrays.fill(semilla, (byte) 0);
+            try {
+                if (esOperadorProvisionado) {
+                    desactivarCuenta(operador);
+                }
+            } finally {
+                Arrays.fill(semilla, (byte) 0);
+                Arrays.fill(semillaOperadorRed, (byte) 0);
+                Arrays.fill(contrasenaOperadorRed, '\0');
+                Arrays.fill(contrasenaSupervisorRed, '\0');
+            }
+        }
+    }
+
+    private void desactivarCuenta(UUID identidad) throws SQLException {
+        try (PreparedStatement cambio = administracion.prepareStatement(
+                "UPDATE usuarios SET activo=FALSE WHERE id=?")) {
+            cambio.setString(1, identidad.toString());
+            assertEquals(1, cambio.executeUpdate());
         }
     }
 
@@ -175,34 +226,42 @@ public final class PruebasResolucionOrdenJdbc {
         return identidad;
     }
 
-    private void aprovisionarSupervisor() throws SQLException, GeneralSecurityException {
+    private char[] aprovisionarCuenta(UUID identidad, String rol, byte[] semillaCuenta)
+            throws SQLException, GeneralSecurityException {
         SecureRandom generador = new SecureRandom();
-        generador.nextBytes(semilla);
+        generador.nextBytes(semillaCuenta);
         byte[] sal = new byte[16];
         byte[] hash = new byte[32];
+        char[] contrasena = new char[0];
         generador.nextBytes(sal);
         generador.nextBytes(hash);
-        byte[] sobre = obtener(cifrado.cifrar(CampoCifrado.SEMILLA_TOTP, supervisor, semilla));
+        if (esIntegracionRed) {
+            contrasena = UUID.randomUUID().toString().toCharArray();
+            hash = obtener(new DerivadorContrasenas().derivar(contrasena, sal,
+                    DerivadorContrasenas.ITERACIONES_PBKDF2));
+        }
+        byte[] sobre = obtener(cifrado.cifrar(CampoCifrado.SEMILLA_TOTP, identidad, semillaCuenta));
         try (PreparedStatement insercion = administracion.prepareStatement(
                 "INSERT INTO usuarios(id,nombre_usuario,rol_id,activo,sal_contrasena,hash_contrasena,"
                 + "iteraciones_pbkdf2,version_derivacion_contrasena,semilla_totp_cifrada) "
-                + "VALUES (?,?,(SELECT id FROM roles WHERE nombre='SUPERVISOR'),TRUE,?,?,600000,1,?)")) {
-            insercion.setString(1, supervisor.toString());
-            insercion.setString(2, "prueba_mfa_" + supervisor);
-            insercion.setBytes(3, sal);
-            insercion.setBytes(4, hash);
-            insercion.setBytes(5, sobre);
+                + "VALUES (?,?,(SELECT id FROM roles WHERE nombre=?),TRUE,?,?,600000,1,?)")) {
+            insercion.setString(1, identidad.toString());
+            insercion.setString(2, "prueba_mfa_" + identidad);
+            insercion.setString(3, rol);
+            insercion.setBytes(4, sal);
+            insercion.setBytes(5, hash);
+            insercion.setBytes(6, sobre);
             assertEquals(1, insercion.executeUpdate());
-            esProvisionado = true;
         } finally {
             Arrays.fill(hash, (byte) 0);
             Arrays.fill(sobre, (byte) 0);
         }
+        return contrasena;
     }
 
     private RegistroClavesFirma crearRegistro() throws IOException, GeneralSecurityException {
         long ahora = reloj.instant().getEpochSecond();
-        ClavePublicaFirma emisor = obtener(ClavePublicaFirma.crear(operador, "operador-1",
+        ClavePublicaFirma emisor = obtener(ClavePublicaFirma.crear(operador, identificadorClaveOperador,
                 claveOperador.getPublic().getEncoded(), ahora - 1, ahora + 1000, 0));
         ClavePublicaFirma autorizador = obtener(ClavePublicaFirma.crear(supervisor, "supervisor-1",
                 claveSupervisor.getPublic().getEncoded(), ahora - 1, ahora + 1000, 0));
@@ -214,6 +273,10 @@ public final class PruebasResolucionOrdenJdbc {
         AnclaClavesFirma ancla = new AnclaClavesFirma(directorio.getRoot().toPath().resolve("ancla.bin"), instalacion);
         RSAPublicKey publica = (RSAPublicKey) raiz.getPublic();
         assertTrue(ancla.inicializar(publica, sobre));
+        if (esIntegracionRed) {
+            Files.write(directorio.getRoot().toPath().resolve("raiz.spki"), publica.getEncoded());
+            Files.write(directorio.getRoot().toPath().resolve("registro.bin"), sobre);
+        }
         return obtener(RegistroClavesFirma.cargar(ancla, publica, sobre));
     }
 
@@ -223,7 +286,7 @@ public final class PruebasResolucionOrdenJdbc {
         ServicioResolucionOrden resoluciones = new ServicioResolucionOrden(repositorio, cifrado, registro,
                 instalacionResolucion, reloj);
         ServicioAutorizacion autorizacion = new ServicioAutorizacion(conexiones, tokens, instalacion, reloj,
-                creacion, consultas, resoluciones);
+                creacion, consultas, resoluciones, crearAuditoria(null));
         return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, instalacion, reloj), tokens,
                 autorizacion, registro);
     }
@@ -231,14 +294,19 @@ public final class PruebasResolucionOrdenJdbc {
     private void crearOrden() throws IOException, GeneralSecurityException {
         RespaldoCanonico descriptor = obtener(RespaldoCanonico.crear(respaldo.toString(), "application/pdf",
                 "archivo.pdf", CONTENIDO));
-        original = obtener(OrdenCanonica.crear(orden.toString(), operador.toString(), "operador-1",
+        original = obtener(OrdenCanonica.crear(orden.toString(), operador.toString(), identificadorClaveOperador,
                 obtener(Monto.crear("12.34")), "MXN", "Beneficiario ficticio", "Prueba MFA",
                 Collections.singletonList(descriptor)));
         firmaOriginal = obtener(FirmaDigital.firmar(claveOperador.getPrivate(), original.obtenerBytesCanonicos()));
+        String tokenOperador = tokenOperadorRed;
+        if (!esIntegracionRed) {
+            tokenOperador = tokens.emitir(operador);
+        }
         String trama = "{\"version\":1,\"requestId\":\"" + UUID.randomUUID()
                 + "\",\"action\":\"CREATE_ORDER\",\"token\":\""
-                + tokens.emitir(operador) + "\",\"payload\":{\"orderId\":\"" + orden + "\",\"operatorId\":\"" + operador
-                + "\",\"operatorKeyId\":\"operador-1\",\"amount\":\"12.34\",\"currency\":\"MXN\","
+                + tokenOperador + "\",\"payload\":{\"orderId\":\"" + orden + "\",\"operatorId\":\"" + operador
+                + "\",\"operatorKeyId\":\"" + identificadorClaveOperador
+                + "\",\"amount\":\"12.34\",\"currency\":\"MXN\","
                 + "\"beneficiary\":\"Beneficiario ficticio\",\"description\":\"Prueba MFA\","
                 + "\"attachments\":[{\"attachmentId\":\""
                 + respaldo + "\",\"mime\":\"application/pdf\",\"displayName\":\"archivo.pdf\",\"content\":\""
@@ -251,14 +319,20 @@ public final class PruebasResolucionOrdenJdbc {
 
     private RespuestaTransporte intercambiar(byte[] trama) {
         byte[] respuesta = new byte[0];
+        RespuestaTransporte resultado;
         try {
-            SolicitudTransporte transporte = obtener(SolicitudTransporte.interpretar(trama));
-            respuesta = acceso.responder(transporte, trama);
-            return obtener(RespuestaTransporte.interpretar(respuesta, transporte));
+            if (transporteRed != null) {
+                resultado = transporteRed.apply(trama);
+            } else {
+                SolicitudTransporte transporte = obtener(SolicitudTransporte.interpretar(trama));
+                respuesta = acceso.responder(transporte, trama);
+                resultado = obtener(RespuestaTransporte.interpretar(respuesta, transporte));
+            }
         } finally {
             Arrays.fill(trama, (byte) 0);
             Arrays.fill(respuesta, (byte) 0);
         }
+        return resultado;
     }
 
     private RespuestaTransporte solicitarDesafio(DecisionCanonica.Decision decision, String token)
@@ -290,9 +364,13 @@ public final class PruebasResolucionOrdenJdbc {
     }
 
     private char[] codigoValido() throws GeneralSecurityException {
+        return calcularCodigo(semilla);
+    }
+
+    private char[] calcularCodigo(byte[] semillaCuenta) throws GeneralSecurityException {
         long intervalo = reloj.instant().getEpochSecond() / VerificadorTotp.SEGUNDOS_INTERVALO;
         Mac mac = Mac.getInstance("HmacSHA1");
-        mac.init(new SecretKeySpec(semilla, "HmacSHA1"));
+        mac.init(new SecretKeySpec(semillaCuenta, "HmacSHA1"));
         byte[] digest = mac.doFinal(ByteBuffer.allocate(8).putLong(intervalo).array());
         int desplazamiento = digest[digest.length - 1] & 15;
         int valor = (ByteBuffer.wrap(digest).getInt(desplazamiento) & Integer.MAX_VALUE) % 1000000;
@@ -553,6 +631,365 @@ public final class PruebasResolucionOrdenJdbc {
         }
     }
 
+    @Test
+    public void auditar_operador_rechazaAunqueAuditoriaEsteHabilitada() {
+        try (RespuestaTransporte respuesta = auditar(tokens.emitir(operador), "")) {
+            assertEquals(CodigoRespuesta.FORBIDDEN, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_supervisor_rechazaAunqueAuditoriaEsteHabilitada() {
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.FORBIDDEN, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_rolAuditorVigente_consultaOrdenPendiente() throws SQLException {
+        cambiarSupervisorAAuditor();
+        comprobarPaginaInicial();
+        comprobarEstado("PENDIENTE", 1, 0);
+    }
+
+    @Test
+    public void auditar_ordenAutorizada_consultaEvidenciaTerminal()
+            throws SQLException, IOException, GeneralSecurityException {
+        confirmarDecision(DecisionCanonica.Decision.AUTORIZADA);
+        cambiarSupervisorAAuditor();
+        comprobarPaginaInicial();
+        comprobarEstado("AUTORIZADA", 2, 1);
+    }
+
+    @Test
+    public void auditar_ordenRechazada_consultaEvidenciaTerminal()
+            throws SQLException, IOException, GeneralSecurityException {
+        confirmarDecision(DecisionCanonica.Decision.RECHAZADA);
+        cambiarSupervisorAAuditor();
+        comprobarPaginaInicial();
+        comprobarEstado("RECHAZADA", 2, 1);
+    }
+
+    @Test
+    public void auditar_cursorValido_conservaCorteAunqueSeAgregueEvento()
+            throws SQLException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        asegurarEventosParaPagina();
+        PaginaAuditoria primera = comprobarPaginaInicial();
+        assertEquals(ConsultaAuditoria.EVENTOS_POR_PAGINA, primera.obtenerEventos().size());
+        assertFalse(primera.obtenerSiguienteCursor().isEmpty());
+
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, primera.obtenerSiguienteCursor())) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            PaginaAuditoria siguiente = obtener(respuesta.obtenerPaginaAuditoria());
+            assertEquals(primera.obtenerSecuenciaCorte(), siguiente.obtenerSecuenciaCorte());
+            assertTrue(siguiente.obtenerSecuenciaVerificada() > primera.obtenerSecuenciaVerificada());
+            assertFalse(siguiente.obtenerEventos().isEmpty());
+        }
+    }
+
+    @Test
+    public void auditar_cursorSinMacValido_rechaza() throws SQLException {
+        cambiarSupervisorAAuditor();
+        String cursor = ConsultaAuditoria.construirCursor(
+                ConsultaAuditoria.construirContenidoCursor(26, 25, new byte[32]), new byte[32]);
+
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, cursor)) {
+            assertEquals(CodigoRespuesta.INVALID_REQUEST, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_cursorDeOtraSesion_rechaza() throws SQLException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        asegurarEventosParaPagina();
+        String cursor = comprobarPaginaInicial().obtenerSiguienteCursor();
+        assertFalse(cursor.isEmpty());
+
+        try (RespuestaTransporte respuesta = auditar(tokens.emitir(supervisor), cursor)) {
+            assertEquals(CodigoRespuesta.INVALID_REQUEST, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_sesionRevocada_rechaza() throws SQLException {
+        cambiarSupervisorAAuditor();
+        try (RespuestaTransporte cierre = intercambiar(obtener(SolicitudSesion.crearLogout(UUID.randomUUID(),
+                new CredencialLecturaUnica(tokenSupervisor.toCharArray()))))) {
+            assertEquals(CodigoRespuesta.OK, cierre.obtenerCodigo());
+        }
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.UNAUTHENTICATED, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_cuentaInactiva_rechaza() throws SQLException {
+        cambiarSupervisorAAuditor();
+        try (PreparedStatement cambio = administracion.prepareStatement(
+                "UPDATE usuarios SET activo=FALSE WHERE id=?")) {
+            cambio.setString(1, supervisor.toString());
+            assertEquals(1, cambio.executeUpdate());
+        }
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.UNAUTHENTICATED, respuesta.obtenerCodigo());
+        }
+    }
+
+    @Test
+    public void auditar_hashOrdenAlterado_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE ordenes SET hash_orden=UNHEX(REPEAT('00',32)) WHERE id=?", orden);
+    }
+
+    @Test
+    public void auditar_firmaOperadorAlterada_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE ordenes SET firma_operador=REPEAT('X',256) WHERE id=?", orden);
+    }
+
+    @Test
+    public void auditar_respaldoAlterado_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE respaldos SET hash_contenido=UNHEX(REPEAT('00',32)) WHERE id=?", respaldo);
+    }
+
+    @Test
+    public void auditar_estadoSinResolucion_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE ordenes SET estado='AUTORIZADA',version=2 WHERE id=?", orden);
+    }
+
+    @Test
+    public void auditar_idempotenciaAlterada_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE idempotencia_financiera SET digest_intencion=UNHEX(REPEAT('00',32)) "
+                + "WHERE orden_id=? AND accion='CREATE_ORDER'", orden);
+    }
+
+    @Test
+    public void auditar_eventoFinancieroAlterado_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("UPDATE bitacora_seguridad SET hash_evento=UNHEX(REPEAT('00',32)) "
+                + "WHERE orden_id=? AND accion='CREATE_ORDER' AND resultado='OK'", orden);
+    }
+
+    @Test
+    public void auditar_eventoFinancieroAusente_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        comprobarAlteracion("DELETE FROM bitacora_seguridad WHERE orden_id=? AND accion='CREATE_ORDER' "
+                + "AND resultado='OK'", orden);
+    }
+
+    @Test
+    public void auditar_exitoSinEvidencia_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        administracion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        administracion.setAutoCommit(false);
+        try {
+            ServicioAuditoria auditoria = crearAuditoria(null);
+            assertEquals(CodigoRespuesta.OK, auditarEnTransaccion(auditoria));
+            new BitacoraSeguridadJdbc(instalacion).registrar(administracion, new EventoBitacora(
+                    reloj.instant().getEpochSecond(), UUID.randomUUID().toString(), operador.toString(),
+                    "OPERADOR", "CREATE_ORDER", UUID.randomUUID().toString(), "OK", "INTENCION_CONFIRMADA",
+                    new byte[32]));
+            assertEquals(CodigoRespuesta.INTEGRITY_FAILURE, auditarEnTransaccion(auditoria));
+        } finally {
+            administracion.rollback();
+            administracion.setAutoCommit(true);
+        }
+    }
+
+    @Test
+    public void auditar_firmaSupervisorAlterada_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        confirmarDecision(DecisionCanonica.Decision.AUTORIZADA);
+        comprobarAlteracion("UPDATE resoluciones_orden SET firma_supervisor=REPEAT('X',256) WHERE orden_id=?", orden);
+    }
+
+    @Test
+    public void auditar_resolucionIncongruente_rechaza() throws SQLException, IOException, GeneralSecurityException {
+        confirmarDecision(DecisionCanonica.Decision.AUTORIZADA);
+        comprobarAlteracion("UPDATE ordenes SET estado='RECHAZADA' WHERE id=?", orden);
+    }
+
+    @Test
+    public void resolver_anclajeExternoAlterado_revierteDecisionYConsumo()
+            throws SQLException, IOException, GeneralSecurityException {
+        DecisionFirmada firmada = firmar(DecisionCanonica.Decision.AUTORIZADA);
+        habilitarAnclajePrueba();
+        alterarAnclajePrueba();
+
+        assertEquals(CodigoRespuesta.UNAVAILABLE,
+                resolver(UUID.randomUUID(), firmada, tokenSupervisor, codigoValido()));
+        comprobarEstado("PENDIENTE", 1, 0);
+        assertEquals(0, contar("SELECT COUNT(*) FROM desafios_decision WHERE id=? AND completada_utc IS NOT NULL",
+                firmada.obtenerDecision().obtenerIdentificadorDesafio()));
+    }
+
+    @Test
+    public void auditar_anclajeInvalido_informaEstadoSinExtenderCadena()
+            throws SQLException, IOException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        habilitarAnclajePrueba();
+        long secuencia = obtenerSecuenciaCabeza();
+        alterarAnclajePrueba();
+
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            assertEquals("INVALID", obtener(respuesta.obtenerPaginaAuditoria()).obtenerEstadoAnclaje());
+        }
+        assertEquals(secuencia, obtenerSecuenciaCabeza());
+    }
+
+    @Test
+    public void auditar_anclajeValido_informaPrefijoVerificado()
+            throws SQLException, IOException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        habilitarAnclajePrueba();
+
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            assertEquals("VALID", obtener(respuesta.obtenerPaginaAuditoria()).obtenerEstadoAnclaje());
+        }
+    }
+
+    private void habilitarAnclajePrueba() throws SQLException, IOException, GeneralSecurityException {
+        Path carpeta = directorio.newFolder("checkpoint").toPath().toRealPath();
+        byte[] clave = new byte[32];
+        new SecureRandom().nextBytes(clave);
+        AnclajeBitacora anclaje;
+        try {
+            anclaje = new AnclajeBitacora(carpeta, instalacion, "prueba", clave, reloj);
+        } finally {
+            Arrays.fill(clave, (byte) 0);
+        }
+        BitacoraSeguridadJdbc bitacora = new BitacoraSeguridadJdbc(instalacion, anclaje);
+        try (Connection conexion = conexiones.abrir()) {
+            conexion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            conexion.setAutoCommit(false);
+            try {
+                assertTrue(anclaje.inicializar(bitacora.obtenerCabezaVerificada(conexion)));
+            } finally {
+                conexion.rollback();
+            }
+        }
+        acceso = crearAccesoProtegido(bitacora, anclaje);
+    }
+
+    private void alterarAnclajePrueba() throws IOException {
+        Path archivo = directorio.getRoot().toPath().resolve("checkpoint").resolve("checkpoint.bin");
+        byte[] contenido = Files.readAllBytes(archivo);
+        contenido[contenido.length - 1] ^= 1;
+        Files.write(archivo, contenido);
+    }
+
+    private long obtenerSecuenciaCabeza() throws SQLException {
+        long secuencia;
+        try (Connection conexion = conexiones.abrir(); PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT secuencia FROM cabeza_bitacora WHERE id=1"); ResultSet filas = consulta.executeQuery()) {
+            assertTrue(filas.next());
+            secuencia = filas.getLong(1);
+        }
+        return secuencia;
+    }
+
+    private ServicioAccesoRed crearAccesoProtegido(BitacoraSeguridadJdbc bitacora, AnclajeBitacora anclaje) {
+        ServicioCreacionOrden creacion = new ServicioCreacionOrden(repositorio, registro, bitacora, reloj);
+        ServicioConsultaOrden consultas = new ServicioConsultaOrden(repositorio, registro, bitacora, reloj);
+        ServicioResolucionOrden resoluciones = new ServicioResolucionOrden(repositorio, cifrado, registro,
+                bitacora, reloj);
+        ServicioAutorizacion autorizacion = new ServicioAutorizacion(conexiones, tokens, bitacora, reloj,
+                creacion, consultas, resoluciones, crearAuditoria(anclaje));
+        return new ServicioAccesoRed(new ServicioAutenticacion(conexiones, cifrado, bitacora, reloj), tokens,
+                autorizacion, registro);
+    }
+
+    private ServicioAuditoria crearAuditoria(AnclajeBitacora anclaje) {
+        return new ServicioAuditoria(instalacion, reloj,
+                new VerificadorEvidenciaAuditoria(repositorio, cifrado, registro, reloj), anclaje);
+    }
+
+    private void confirmarDecision(DecisionCanonica.Decision decision) throws IOException, GeneralSecurityException {
+        DecisionFirmada firmada = firmar(decision);
+        assertEquals(CodigoRespuesta.OK, resolver(UUID.randomUUID(), firmada, tokenSupervisor, codigoValido()));
+    }
+
+    private void cambiarSupervisorAAuditor() throws SQLException {
+        try (PreparedStatement cambio = administracion.prepareStatement(
+                "UPDATE usuarios SET rol_id=(SELECT id FROM roles WHERE nombre='AUDITOR') WHERE id=?")) {
+            cambio.setString(1, supervisor.toString());
+            assertEquals(1, cambio.executeUpdate());
+        }
+    }
+
+    private RespuestaTransporte auditar(String token, String cursor) {
+        return intercambiar(obtener(SolicitudSesion.crearAuditoria(UUID.randomUUID(),
+                obtener(ConsultaAuditoria.interpretar(cursor)), new CredencialLecturaUnica(token.toCharArray()))));
+    }
+
+    private PaginaAuditoria comprobarPaginaInicial() {
+        PaginaAuditoria pagina;
+        try (RespuestaTransporte respuesta = auditar(tokenSupervisor, "")) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            pagina = obtener(respuesta.obtenerPaginaAuditoria());
+            assertEquals("NOT_CONFIGURED", pagina.obtenerEstadoAnclaje());
+            assertTrue("VERIFIED_MATHEMATICALLY".equals(pagina.obtenerEstadoFinanciero())
+                    || "INDETERMINATE".equals(pagina.obtenerEstadoFinanciero()));
+            assertEquals(pagina.obtenerSecuenciaCorte(), pagina.obtenerSecuenciaVerificada());
+        }
+        return pagina;
+    }
+
+    private void asegurarEventosParaPagina() throws SQLException, GeneralSecurityException {
+        BitacoraSeguridadJdbc bitacora = new BitacoraSeguridadJdbc(instalacion);
+        try (Connection conexion = conexiones.abrir()) {
+            conexion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            conexion.setAutoCommit(false);
+            try {
+                long secuencia = bitacora.obtenerCabezaVerificada(conexion).obtenerSecuencia();
+                while (secuencia <= ConsultaAuditoria.EVENTOS_POR_PAGINA) {
+                    bitacora.registrar(conexion, new EventoBitacora(reloj.instant().getEpochSecond(),
+                            UUID.randomUUID().toString(), null, null, "AUDIT", null, "OK", "PRUEBA_PAGINACION", null));
+                    secuencia++;
+                }
+                conexion.commit();
+            } catch (SQLException | GeneralSecurityException | RuntimeException excepcion) {
+                conexiones.revertir(conexion, excepcion);
+                throw excepcion;
+            }
+        }
+    }
+
+    /** La corrupcion es visible solo en la transaccion administrativa y siempre se revierte. */
+    private void comprobarAlteracion(String sentencia, UUID identificador)
+            throws SQLException, IOException, GeneralSecurityException {
+        cambiarSupervisorAAuditor();
+        administracion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        administracion.setAutoCommit(false);
+        try {
+            ServicioAuditoria auditoria = crearAuditoria(null);
+            assertEquals(CodigoRespuesta.OK, auditarEnTransaccion(auditoria));
+            try (PreparedStatement cambio = administracion.prepareStatement(sentencia)) {
+                cambio.setString(1, identificador.toString());
+                assertEquals(1, cambio.executeUpdate());
+            }
+            assertEquals(CodigoRespuesta.INTEGRITY_FAILURE, auditarEnTransaccion(auditoria));
+        } finally {
+            administracion.rollback();
+            administracion.setAutoCommit(true);
+        }
+    }
+
+    private CodigoRespuesta auditarEnTransaccion(ServicioAuditoria auditoria)
+            throws SQLException, IOException, GeneralSecurityException {
+        byte[] trama = obtener(SolicitudSesion.crearAuditoria(UUID.randomUUID(),
+                obtener(ConsultaAuditoria.interpretar("")), new CredencialLecturaUnica(tokenSupervisor.toCharArray())));
+        CodigoRespuesta codigo;
+        try {
+            SolicitudTransporte transporte = obtener(SolicitudTransporte.interpretar(trama));
+            try (ResultadoAutorizacion resultado = auditoria.procesar(administracion, transporte,
+                    obtener(tokens.validar(tokenSupervisor)))) {
+                codigo = resultado.obtenerCodigo();
+            }
+        } finally {
+            Arrays.fill(trama, (byte) 0);
+        }
+        return codigo;
+    }
+
     private Callable<CodigoRespuesta> resolucionConcurrente(final DecisionFirmada firmada,
             final CountDownLatch salida) {
         return new Callable<CodigoRespuesta>() {
@@ -564,6 +1001,175 @@ public final class PruebasResolucionOrdenJdbc {
                 return resolver(UUID.randomUUID(), firmada, tokenSupervisor, codigoValido());
             }
         };
+    }
+
+    Map<String, String> prepararParaRed() throws IOException, GeneralSecurityException, SQLException {
+        esIntegracionRed = true;
+        directorio.create();
+        prepararDatos();
+        Map<String, String> configuracion = new HashMap<>();
+        Path ruta = directorio.getRoot().toPath();
+        configuracion.put("SV_INSTALLATION_ID", instalacion.toString());
+        configuracion.put("SV_FIRMA_RAIZ_SPKI", ruta.resolve("raiz.spki").toString());
+        configuracion.put("SV_FIRMA_MANIFIESTO", ruta.resolve("registro.bin").toString());
+        configuracion.put("SV_FIRMA_ANCLA", ruta.resolve("ancla.bin").toString());
+        configuracion.put("SV_FINANCE_ENABLED", "true");
+        configuracion.put("SV_AUDIT_ENABLED", "false");
+        configuracion.put("SV_CHECKPOINT_ENABLED", "false");
+        byte[] secretoJwt = new byte[32];
+        new SecureRandom().nextBytes(secretoJwt);
+        try {
+            configuracion.put("SV_JWT_KEY_BASE64", Base64.getEncoder().encodeToString(secretoJwt));
+            byte[] claveDerivada = registro.derivarClaveSesion(secretoJwt);
+            try {
+                tokens = new ServicioTokenSesion(claveDerivada, reloj);
+            } finally {
+                Arrays.fill(claveDerivada, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(secretoJwt, (byte) 0);
+        }
+        return configuracion;
+    }
+
+    void conectarRed(Function<byte[], RespuestaTransporte> transporte) {
+        transporteRed = transporte;
+    }
+
+    void comprobarFlujoRed(DecisionCanonica.Decision decision)
+            throws IOException, GeneralSecurityException, SQLException, InterruptedException {
+        tokenOperadorRed = iniciarSesionRed(operador, contrasenaOperadorRed, semillaOperadorRed);
+        tokenSupervisor = iniciarSesionRed(supervisor, contrasenaSupervisorRed, semilla);
+        crearOrden();
+        comprobarEstado("PENDIENTE", 1, 0);
+        comprobarListadoRed();
+        comprobarEvidenciaRed();
+        try (RespuestaTransporte respuesta = consultarRed(obtener(ConsultaOrden.crearDetalle(orden)),
+                tokenOperadorRed)) {
+            assertEquals(CodigoRespuesta.FORBIDDEN, respuesta.obtenerCodigo());
+        }
+        esperarSiguienteTotpRed();
+        DecisionFirmada firmada = firmar(decision);
+        assertEquals(CodigoRespuesta.UNAUTHENTICATED,
+                resolver(UUID.randomUUID(), firmada, tokenSupervisor, codigoIncorrecto()));
+        comprobarEstado("PENDIENTE", 1, 0);
+        UUID peticion = UUID.randomUUID();
+        assertEquals(CodigoRespuesta.OK, resolver(peticion, firmada, tokenSupervisor, codigoValido()));
+        assertEquals(CodigoRespuesta.OK, resolver(peticion, firmada, tokenSupervisor, codigoIncorrecto()));
+        comprobarEstado(decision.name(), 2, 1);
+        assertEquals(1, contar("SELECT COUNT(*) FROM bitacora_seguridad WHERE request_id=? AND motivo='ORDEN_RESUELTA'",
+                peticion.toString()));
+        assertEquals(1, contar("SELECT COUNT(*) FROM desafios_decision WHERE id=? AND completada_utc IS NOT NULL",
+                firmada.obtenerDecision().obtenerIdentificadorDesafio()));
+        comprobarRevocacionRed();
+    }
+
+    private String iniciarSesionRed(UUID usuario, char[] contrasena, byte[] semillaCuenta)
+            throws GeneralSecurityException {
+        String verificacion;
+        try (RespuestaTransporte respuesta = intercambiar(obtener(SolicitudAutenticacion.crearLogin(UUID.randomUUID(),
+                "prueba_mfa_" + usuario, new CredencialLecturaUnica(contrasena))))) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            assertFalse(respuesta.consumirTokenSesion().esAceptado());
+            verificacion = obtener(respuesta.obtenerIdentificadorVerificacion());
+        } finally {
+            Arrays.fill(contrasena, '\0');
+        }
+        String token;
+        try (RespuestaTransporte respuesta = intercambiar(obtener(SolicitudAutenticacion.crearMfa(UUID.randomUUID(),
+                verificacion, new CredencialLecturaUnica(calcularCodigo(semillaCuenta)))))) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            char[] caracteres = obtener(respuesta.consumirTokenSesion());
+            try {
+                token = new String(caracteres);
+                assertEquals(usuario, obtener(tokens.validar(token)).obtenerIdentificadorUsuario());
+            } finally {
+                Arrays.fill(caracteres, '\0');
+            }
+        }
+        return token;
+    }
+
+    private void esperarSiguienteTotpRed() throws SQLException, InterruptedException {
+        long intervalo;
+        try (Connection conexion = conexiones.abrir(); PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT ultimo_intervalo_totp_aceptado FROM usuarios WHERE id=?")) {
+            consulta.setString(1, supervisor.toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                assertTrue(filas.next());
+                intervalo = filas.getLong(1);
+                assertFalse(filas.wasNull());
+            }
+        }
+        long siguiente = (intervalo + 1) * VerificadorTotp.SEGUNDOS_INTERVALO;
+        long espera = siguiente - reloj.instant().getEpochSecond();
+        assertTrue("El reloj de la prueba debe avanzar normalmente", espera <= 65);
+        if (espera > 0) {
+            Thread.sleep((espera + 1) * 1000);
+        }
+    }
+
+    private RespuestaTransporte consultarRed(ConsultaOrden consulta, String token) {
+        return intercambiar(obtener(SolicitudSesion.crearConsulta(UUID.randomUUID(), consulta,
+                new CredencialLecturaUnica(token.toCharArray()))));
+    }
+
+    private void comprobarListadoRed() {
+        boolean encontrada = false;
+        String cursor = "";
+        for (int indice = 0; indice < 1000 && !encontrada; indice++) {
+            try (RespuestaTransporte respuesta = consultarRed(obtener(ConsultaOrden.crearListado(cursor)),
+                    tokenSupervisor)) {
+                assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+                List<UUID> pagina = obtener(obtener(respuesta.obtenerConsultaOrden()).obtenerPagina());
+                encontrada = pagina.contains(orden);
+                assertTrue("La orden pendiente debe estar en el listado", encontrada || !pagina.isEmpty());
+                if (!pagina.isEmpty()) {
+                    cursor = pagina.get(pagina.size() - 1).toString();
+                }
+            }
+        }
+        assertTrue("Orden pendiente localizada por red", encontrada);
+    }
+
+    private void comprobarEvidenciaRed() throws IOException, GeneralSecurityException {
+        OrdenCanonica detalle;
+        try (RespuestaTransporte respuesta = consultarRed(obtener(ConsultaOrden.crearDetalle(orden)),
+                tokenSupervisor)) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            RespuestaConsultaOrden evidencia = obtener(respuesta.obtenerConsultaOrden());
+            detalle = obtener(evidencia.obtenerDetalle());
+            assertTrue(Arrays.equals(original.obtenerBytesCanonicos(), detalle.obtenerBytesCanonicos()));
+            assertEquals(EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE, obtener(evidencia.obtenerEstadoFirma()));
+            assertTrue(FirmaDigital.verificar(claveOperador.getPublic(), detalle.obtenerBytesCanonicos(),
+                    obtener(evidencia.copiarFirma())));
+        }
+        try (RespuestaTransporte respuesta = consultarRed(obtener(ConsultaOrden.crearDescarga(orden, respaldo)),
+                tokenSupervisor)) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            RespuestaConsultaOrden descarga = obtener(respuesta.obtenerConsultaOrden());
+            assertTrue(descarga.coincideConDetalle(detalle));
+            byte[] contenido = obtener(descarga.copiarContenido());
+            try {
+                assertTrue(Arrays.equals(CONTENIDO, contenido));
+            } finally {
+                Arrays.fill(contenido, (byte) 0);
+            }
+        }
+    }
+
+    private void comprobarRevocacionRed() {
+        try (RespuestaTransporte respuesta = intercambiar(obtener(SolicitudSesion.crearLogout(UUID.randomUUID(),
+                new CredencialLecturaUnica(tokenSupervisor.toCharArray()))))) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+        }
+        try (RespuestaTransporte respuesta = consultarRed(obtener(ConsultaOrden.crearListado("")), tokenSupervisor)) {
+            assertEquals(CodigoRespuesta.UNAUTHENTICATED, respuesta.obtenerCodigo());
+        }
+        try (RespuestaTransporte respuesta = intercambiar(obtener(SolicitudSesion.crearLogout(UUID.randomUUID(),
+                new CredencialLecturaUnica(tokenOperadorRed.toCharArray()))))) {
+            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+        }
     }
 
     private static <T> T obtener(ResultadoOperacion<T> resultado) {

@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.UUID;
 import securevault.common.seguridad.CredencialLecturaUnica;
 
-/** Payload cerrado para LOGIN y MFA_VERIFY, sin materializar la credencial como String. */
+/** Carga JSON cerrado para LOGIN y MFA_VERIFY, sin materializar la credencial como String. */
 public final class SolicitudAutenticacion implements AutoCloseable {
     private final UUID identificadorSolicitud;
     private final AccionProtocolo accion;

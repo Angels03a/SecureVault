@@ -14,9 +14,9 @@ public final class PruebasSolicitudAutenticacion {
     private static final String IDENTIFICADOR_VERIFICACION = "0123456789abcdef0123456789abcdef";
 
     @Test
-    public void interpretar_loginPayloadAntesDeAccion_conservaCredencial() {
-        String payload = "{\"contrasena\":\"prueba\\u00f1\\uD83D\\uDD12\\\\\\\"\",\"usuario\":\"operador_prueba\"}";
-        try (SolicitudAutenticacion solicitud = interpretar("LOGIN", payload).obtenerValor()) {
+    public void interpretar_loginCargaAntesDeAccion_conservaCredencial() {
+        String cargaJson = "{\"contrasena\":\"prueba\\u00f1\\uD83D\\uDD12\\\\\\\"\",\"usuario\":\"operador_prueba\"}";
+        try (SolicitudAutenticacion solicitud = interpretar("LOGIN", cargaJson).obtenerValor()) {
             assertEquals(AccionProtocolo.LOGIN, solicitud.obtenerAccion());
             assertEquals(UUID.fromString(IDENTIFICADOR_SOLICITUD), solicitud.obtenerIdentificadorSolicitud());
             assertEquals("operador_prueba", solicitud.obtenerNombreUsuario());
@@ -33,7 +33,7 @@ public final class PruebasSolicitudAutenticacion {
 
     @Test
     public void interpretar_mfaConCerosIniciales_conservaSeisDigitos() {
-        try (SolicitudAutenticacion solicitud = interpretar("MFA_VERIFY", payloadMfa("\"001234\""))
+        try (SolicitudAutenticacion solicitud = interpretar("MFA_VERIFY", cargaMfa("\"001234\""))
                 .obtenerValor()) {
             assertEquals(IDENTIFICADOR_VERIFICACION, solicitud.obtenerIdentificadorVerificacion());
             char[] codigo = solicitud.obtenerCredencial().consumir().obtenerValor();
@@ -46,7 +46,7 @@ public final class PruebasSolicitudAutenticacion {
     }
 
     @Test
-    public void interpretar_payloadDuplicadoODesconocido_rechaza() {
+    public void interpretar_cargaDuplicadaODesconocida_rechaza() {
         assertFalse(interpretar("LOGIN", "{\"usuario\":\"abc\",\"usuario\":\"def\",\"contrasena\":\"x\"}")
                 .esAceptado());
         assertFalse(interpretar("LOGIN", "{\"usuario\":\"abc\",\"contrasena\":\"x\",\"contrase\\u006ea\":\"y\"}")
@@ -59,21 +59,21 @@ public final class PruebasSolicitudAutenticacion {
     public void interpretar_credencialesConTiposIncorrectos_rechaza() {
         for (String valor : new String[]{"null", "123456", "true", "{}", "[]", "\"\""}) {
             assertFalse(interpretar("LOGIN", "{\"usuario\":\"abc\",\"contrasena\":" + valor + "}").esAceptado());
-            assertFalse(interpretar("MFA_VERIFY", payloadMfa(valor)).esAceptado());
+            assertFalse(interpretar("MFA_VERIFY", cargaMfa(valor)).esAceptado());
         }
     }
 
     @Test
     public void interpretar_mfaConFormatoIncorrecto_rechaza() {
         for (String valor : new String[]{"\"12345\"", "\"1234567\"", "\"12345a\"", "\"１２３４５６\""}) {
-            assertFalse(interpretar("MFA_VERIFY", payloadMfa(valor)).esAceptado());
+            assertFalse(interpretar("MFA_VERIFY", cargaMfa(valor)).esAceptado());
         }
         assertFalse(interpretar("MFA_VERIFY", "{\"challengeId\":\"xyz\",\"totp\":\"123456\"}").esAceptado());
     }
 
     @Test
     public void interpretar_camposDeOtraAccion_rechaza() {
-        assertFalse(interpretar("LOGIN", payloadMfa("\"123456\"")).esAceptado());
+        assertFalse(interpretar("LOGIN", cargaMfa("\"123456\"")).esAceptado());
         assertFalse(interpretar("MFA_VERIFY", "{\"usuario\":\"abc\",\"contrasena\":\"x\"}").esAceptado());
         assertFalse(interpretar("LOGOUT", "{}").esAceptado());
         assertFalse(interpretar("LOGIN", "{\"usuario\":\"abc\"}").esAceptado());
@@ -106,7 +106,7 @@ public final class PruebasSolicitudAutenticacion {
     }
 
     @Test
-    public void interpretarSolicitudTransporte_payloadGenerico_conservaContratoAnterior() {
+    public void interpretarSolicitudTransporte_cargaGenerica_conservaContratoAnterior() {
         byte[] cuerpo = construirCuerpo("LOGIN", "{\"otro\":{\"anidado\":[1,\"x\",true]}}")
                 .getBytes(StandardCharsets.UTF_8);
         assertTrue(SolicitudTransporte.interpretar(cuerpo).esAceptado());
@@ -115,17 +115,17 @@ public final class PruebasSolicitudAutenticacion {
                 .getBytes(StandardCharsets.UTF_8)).esAceptado());
     }
 
-    private static String payloadMfa(String codigoJson) {
+    private static String cargaMfa(String codigoJson) {
         return "{\"challengeId\":\"" + IDENTIFICADOR_VERIFICACION + "\",\"totp\":" + codigoJson + "}";
     }
 
-    private static String construirCuerpo(String accion, String payload) {
-        return "{\"payload\":" + payload + ",\"requestId\":\"" + IDENTIFICADOR_SOLICITUD
+    private static String construirCuerpo(String accion, String cargaJson) {
+        return "{\"payload\":" + cargaJson + ",\"requestId\":\"" + IDENTIFICADOR_SOLICITUD
                 + "\",\"version\":1,\"action\":\"" + accion + "\"}";
     }
 
-    private static ResultadoOperacion<SolicitudAutenticacion> interpretar(String accion, String payload) {
-        return interpretarCuerpo(construirCuerpo(accion, payload));
+    private static ResultadoOperacion<SolicitudAutenticacion> interpretar(String accion, String cargaJson) {
+        return interpretarCuerpo(construirCuerpo(accion, cargaJson));
     }
 
     private static ResultadoOperacion<SolicitudAutenticacion> interpretarCuerpo(String cuerpo) {

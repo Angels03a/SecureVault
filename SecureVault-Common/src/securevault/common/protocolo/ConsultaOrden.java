@@ -3,7 +3,7 @@ package securevault.common.protocolo;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Payload tipado de consulta; no contiene identidad, rol, rutas ni permisos del cliente. */
+/** Carga JSON tipado de consulta; no contiene identidad, rol, rutas ni permisos del cliente. */
 public final class ConsultaOrden {
     public static final int MAX_ORDENES_PAGINA = 25;
     private final AccionProtocolo accion;
@@ -83,15 +83,15 @@ public final class ConsultaOrden {
                 && Objects.equals(orden, otra.orden) && Objects.equals(respaldo, otra.respaldo);
     }
 
-    String codificarPayload() {
-        String payload;
+    String codificarCarga() {
+        String cargaJson;
         if (accion == AccionProtocolo.LIST_PENDING) {
-            payload = "{\"cursor\":\"" + cursor + "\"}";
+            cargaJson = "{\"cursor\":\"" + cursor + "\"}";
         } else if (esDescarga()) {
-            payload = "{\"orderId\":\"" + orden + "\",\"attachmentId\":\"" + respaldo + "\"}";
+            cargaJson = "{\"orderId\":\"" + orden + "\",\"attachmentId\":\"" + respaldo + "\"}";
         } else {
-            payload = "{\"orderId\":\"" + orden + "\"}";
+            cargaJson = "{\"orderId\":\"" + orden + "\"}";
         }
-        return payload;
+        return cargaJson;
     }
 }

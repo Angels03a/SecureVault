@@ -18,23 +18,23 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.seguridad.AutenticadorM2m;
-import securevault.common.transport.ConfiguracionTls;
-import securevault.common.transport.DiagnosticoArranque;
-import securevault.common.transport.DiagnosticoFallo;
-import securevault.common.transport.PlazoConexion;
-import securevault.common.transport.ServidorAcotado;
-import securevault.common.transport.TransporteTls;
+import securevault.common.transporte.ConfiguracionTls;
+import securevault.common.transporte.DiagnosticoArranque;
+import securevault.common.transporte.DiagnosticoFallo;
+import securevault.common.transporte.PlazoConexion;
+import securevault.common.transporte.ServidorAcotado;
+import securevault.common.transporte.TransporteTls;
 import securevault.proxy.seguridad.LimitadorIp;
 
-public final class ProxyMain {
-    private static final Logger REGISTRO = Logger.getLogger(ProxyMain.class.getName());
+public final class ProxyPerimetral {
+    private static final Logger REGISTRO = Logger.getLogger(ProxyPerimetral.class.getName());
 
-    private ProxyMain() {
+    private ProxyPerimetral() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] argumentos) {
         try {
             iniciar();
         } catch (BindException excepcion) {
@@ -47,7 +47,7 @@ public final class ProxyMain {
             registrarFallo(DiagnosticoArranque.describirEntradaSalida(excepcion), excepcion);
         } catch (GeneralSecurityException excepcion) {
             registrarFallo(DiagnosticoArranque.describirCriptografia(excepcion), excepcion);
-        } catch (ConfiguracionInvalidaException excepcion) {
+        } catch (ExcepcionConfiguracionInvalida excepcion) {
             // Solo esta excepcion propia contiene mensajes de configuracion controlados.
             registrarFallo(excepcion.getMessage(), excepcion);
         } catch (IllegalArgumentException excepcion) {

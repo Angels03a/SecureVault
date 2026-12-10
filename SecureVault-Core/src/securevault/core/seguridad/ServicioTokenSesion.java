@@ -19,7 +19,7 @@ import java.util.Base64;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import securevault.common.configuracion.ConfiguracionEntorno;
-import securevault.common.configuracion.ConfiguracionInvalidaException;
+import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.LimitesProtocolo;
 import securevault.common.protocolo.ResultadoOperacion;
 
@@ -89,17 +89,17 @@ public final class ServicioTokenSesion {
         try {
             String valor = ConfiguracionEntorno.obtenerValorObligatorio("SV_JWT_KEY_BASE64");
             if (valor.length() > 88) {
-                throw new ConfiguracionInvalidaException("Longitud de clave JWT invalida");
+                throw new ExcepcionConfiguracionInvalida("Longitud de clave JWT invalida");
             }
             clave = Base64.getDecoder().decode(valor);
         } catch (IllegalArgumentException excepcion) {
-            ConfiguracionInvalidaException fallo = new ConfiguracionInvalidaException("Clave JWT Base64 invalida");
+            ExcepcionConfiguracionInvalida fallo = new ExcepcionConfiguracionInvalida("Clave JWT Base64 invalida");
             fallo.initCause(excepcion);
             throw fallo;
         }
         if (clave.length < 32 || clave.length > 64) {
             Arrays.fill(clave, (byte) 0);
-            throw new ConfiguracionInvalidaException("Longitud de clave JWT invalida");
+            throw new ExcepcionConfiguracionInvalida("Longitud de clave JWT invalida");
         }
         return clave;
     }

@@ -4,12 +4,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.UUID;
 
-/** Metadatos de transporte; no acredita identidad, autorizacion ni validez del payload de negocio. */
+/** Metadatos de transporte; no acredita identidad, autorizacion ni validez de la carga JSON de negocio. */
 public final class SolicitudTransporte {
     private final UUID identificadorSolicitud;
     private final AccionProtocolo accion;
     private final ConsultaOrden consultaOrden;
     private final SolicitudDecision solicitudDecision;
+    private final ConsultaAuditoria consultaAuditoria;
 
     SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion) {
         this(identificadorSolicitud, accion, null);
@@ -21,6 +22,16 @@ public final class SolicitudTransporte {
 
     SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion, ConsultaOrden consultaOrden,
             SolicitudDecision solicitudDecision) {
+        this(identificadorSolicitud, accion, consultaOrden, solicitudDecision, null);
+    }
+
+    SolicitudTransporte(UUID identificadorSolicitud, ConsultaAuditoria consultaAuditoria) {
+        this(identificadorSolicitud, AccionProtocolo.AUDIT, null, null, consultaAuditoria);
+    }
+
+    private SolicitudTransporte(UUID identificadorSolicitud, AccionProtocolo accion, ConsultaOrden consultaOrden,
+            SolicitudDecision solicitudDecision, ConsultaAuditoria consultaAuditoria) {
+        this.consultaAuditoria = consultaAuditoria;
         this.solicitudDecision = solicitudDecision;
         this.identificadorSolicitud = identificadorSolicitud;
         this.accion = accion;
@@ -65,22 +76,28 @@ public final class SolicitudTransporte {
         return ResultadoOperacion.desdeTransferencia(solicitudDecision);
     }
 
+    public ResultadoOperacion<ConsultaAuditoria> obtenerConsultaAuditoria() {
+        return ResultadoOperacion.desdeTransferencia(consultaAuditoria);
+    }
+
     /** Correlaciona metadatos y recurso tipado antes de despachar al servicio de autorizacion. */
     public boolean coincideCon(SolicitudTransporte otra) {
         boolean coincide = otra != null && identificadorSolicitud != null && accion != null
                 && identificadorSolicitud.equals(otra.identificadorSolicitud) && accion == otra.accion;
         if (coincide) {
-            coincide = coincidePayload(otra);
+            coincide = coincideCarga(otra);
         }
         return coincide;
     }
 
-    private boolean coincidePayload(SolicitudTransporte otra) {
+    private boolean coincideCarga(SolicitudTransporte otra) {
         boolean coincide = true;
         if (accion.esConsultaOrden()) {
             coincide = consultaOrden != null && consultaOrden.coincideCon(otra.consultaOrden);
         } else if (accion.esDecisionOrden()) {
             coincide = solicitudDecision != null && solicitudDecision.coincideCon(otra.solicitudDecision);
+        } else if (accion == AccionProtocolo.AUDIT) {
+            coincide = consultaAuditoria != null && consultaAuditoria.coincideCon(otra.consultaAuditoria);
         }
         return coincide;
     }

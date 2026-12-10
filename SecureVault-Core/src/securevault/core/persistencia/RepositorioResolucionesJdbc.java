@@ -8,6 +8,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.UUID;
+import java.util.Arrays;
 import securevault.common.dominio.DecisionCanonica;
 import securevault.common.dominio.DecisionFirmada;
 import securevault.common.protocolo.AccionProtocolo;
@@ -96,22 +97,22 @@ final class RepositorioResolucionesJdbc {
             consulta.setString(2, solicitud.obtenerIdentificadorSolicitud().toString());
             try (ResultSet filas = consulta.executeQuery()) {
                 if (filas.next()) {
-                    confirmacion = ResultadoOperacion.aceptado(comprobarVinculo(filas, solicitud, evidencia));
+                    confirmacion = ResultadoOperacion.aceptado(comprobarVinculo(filas,
+                            solicitud.obtenerIdentificadorSolicitud(), evidencia));
                 }
             }
         }
         return confirmacion;
     }
 
-    private CodigoRespuesta comprobarVinculo(ResultSet fila, SolicitudTransporte solicitud, DecisionFirmada evidencia)
+    private CodigoRespuesta comprobarVinculo(ResultSet fila, UUID identificadorSolicitud, DecisionFirmada evidencia)
             throws SQLException, IOException, GeneralSecurityException {
-        UUID request = solicitud.obtenerIdentificadorSolicitud();
         String orden = fila.getString("orden_id");
         byte[] digest = fila.getBytes("digest_intencion");
         String actor = evidencia.obtenerDecision().obtenerIdentificadorSupervisor();
-        cifrado.comprobarCifrado(CampoCifrado.VINCULO_IDEMPOTENCIA, request,
+        cifrado.comprobarCifrado(CampoCifrado.VINCULO_IDEMPOTENCIA, identificadorSolicitud,
                 CifradoEvidenciaFinanciera.construirVinculo(AccionProtocolo.RESOLVE_ORDER,
-                        actor, request, orden, digest), fila.getBytes("vinculo_cifrado"));
+                        actor, identificadorSolicitud, orden, digest), fila.getBytes("vinculo_cifrado"));
         CodigoRespuesta codigo = CodigoRespuesta.CONFLICT;
         if (MessageDigest.isEqual(digest, evidencia.calcularDigestIntencion())) {
             if (!evidencia.obtenerDecision().obtenerIdentificadorOrden().equals(orden)) {
@@ -124,6 +125,11 @@ final class RepositorioResolucionesJdbc {
 
     /** Comprueba evidencia persistida, estado terminal, version y correspondencia del evento original. */
     void comprobarResolucion(SolicitudTransporte solicitud, DecisionFirmada evidencia)
+            throws SQLException, IOException, GeneralSecurityException {
+        comprobarResolucion(solicitud.obtenerIdentificadorSolicitud(), evidencia);
+    }
+
+    private void comprobarResolucion(UUID solicitud, DecisionFirmada evidencia)
             throws SQLException, IOException, GeneralSecurityException {
         DecisionCanonica decision = evidencia.obtenerDecision();
         long instanteResolucion;
@@ -184,14 +190,14 @@ final class RepositorioResolucionesJdbc {
                 decision.obtenerBytesCanonicos(), fila.getBytes("decision_canonica_cifrada"));
     }
 
-    private void comprobarEvento(SolicitudTransporte solicitud, DecisionFirmada evidencia, long instante)
+    private void comprobarEvento(UUID solicitud, DecisionFirmada evidencia, long instante)
             throws SQLException, IOException, GeneralSecurityException {
         DecisionCanonica decision = evidencia.obtenerDecision();
         try (PreparedStatement consulta = conexion.prepareStatement(
                 "SELECT digest_evidencia FROM bitacora_seguridad WHERE accion='RESOLVE_ORDER' AND resultado='OK' "
                 + "AND motivo='ORDEN_RESUELTA' AND request_id=? AND actor_id=? AND orden_id=? "
                 + "AND rol='SUPERVISOR' AND instante_utc=? LIMIT 2")) {
-            consulta.setString(1, solicitud.obtenerIdentificadorSolicitud().toString());
+            consulta.setString(1, solicitud.toString());
             consulta.setString(2, decision.obtenerIdentificadorSupervisor());
             consulta.setString(3, decision.obtenerIdentificadorOrden());
             consulta.setLong(4, instante);
@@ -202,6 +208,70 @@ final class RepositorioResolucionesJdbc {
                 }
             }
         }
+    }
+
+    /** Recupera y contrasta la resolucion con idempotencia, reto consumido y evento terminal. */
+    DecisionFirmada recuperarParaAuditoria(UUID orden) throws SQLException, IOException, GeneralSecurityException {
+        DecisionFirmada evidencia;
+        try (PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT CASE WHEN OCTET_LENGTH(decision_canonica_cifrada)<=1024 THEN decision_canonica_cifrada "
+                + "ELSE NULL END, firma_supervisor FROM resoluciones_orden WHERE orden_id=?")) {
+            consulta.setString(1, orden.toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                if (!filas.next()) {
+                    throw new GeneralSecurityException("Resolucion terminal sin evidencia");
+                }
+                evidencia = reconstruirDecision(orden, filas);
+            }
+        }
+        UUID solicitud = comprobarIdempotenciaAuditoria(orden, evidencia);
+        comprobarResolucion(solicitud, evidencia);
+        return evidencia;
+    }
+
+    private DecisionFirmada reconstruirDecision(UUID orden, ResultSet fila)
+            throws SQLException, GeneralSecurityException {
+        byte[] canonica = cifrado.descifrarCampo(CampoCifrado.DECISION_CANONICA, orden, fila.getBytes(1));
+        DecisionFirmada evidencia;
+        try {
+            ResultadoOperacion<DecisionCanonica> lectura = DecisionCanonica.interpretar(canonica);
+            if (!lectura.esAceptado() || !orden.toString().equals(lectura.obtenerValor().obtenerIdentificadorOrden())) {
+                throw new GeneralSecurityException("Representacion de resolucion no corresponde a la orden");
+            }
+            ResultadoOperacion<DecisionFirmada> firma = DecisionFirmada.crear(lectura.obtenerValor(), fila.getBytes(2));
+            if (!firma.esAceptado()) {
+                throw new GeneralSecurityException("Firma de resolucion almacenada invalida");
+            }
+            evidencia = firma.obtenerValor();
+        } finally {
+            Arrays.fill(canonica, (byte) 0);
+        }
+        return evidencia;
+    }
+
+    private UUID comprobarIdempotenciaAuditoria(UUID orden, DecisionFirmada evidencia)
+            throws SQLException, IOException, GeneralSecurityException {
+        UUID solicitud;
+        try (PreparedStatement consulta = conexion.prepareStatement(
+                "SELECT request_id,actor_id,orden_id,digest_intencion,vinculo_cifrado FROM idempotencia_financiera "
+                + "WHERE accion='RESOLVE_ORDER' AND orden_id=?")) {
+            consulta.setString(1, orden.toString());
+            try (ResultSet filas = consulta.executeQuery()) {
+                if (!filas.next() || !evidencia.obtenerDecision().obtenerIdentificadorSupervisor()
+                        .equals(filas.getString("actor_id"))) {
+                    throw new GeneralSecurityException("Idempotencia de resolucion ausente o ajena");
+                }
+                String identificador = filas.getString("request_id");
+                if (!identificador.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+                    throw new GeneralSecurityException("Solicitud de resolucion almacenada invalida");
+                }
+                solicitud = UUID.fromString(identificador);
+                if (comprobarVinculo(filas, solicitud, evidencia) != CodigoRespuesta.OK) {
+                    throw new GeneralSecurityException("Idempotencia no corresponde a la resolucion");
+                }
+            }
+        }
+        return solicitud;
     }
 
     void guardar(SolicitudTransporte solicitud, DecisionFirmada evidencia, long instante)
@@ -244,7 +314,7 @@ final class RepositorioResolucionesJdbc {
     private void insertarConfirmacion(SolicitudTransporte solicitud, DecisionFirmada evidencia)
             throws SQLException, IOException, GeneralSecurityException {
         DecisionCanonica decision = evidencia.obtenerDecision();
-        UUID request = solicitud.obtenerIdentificadorSolicitud();
+        UUID identificadorSolicitud = solicitud.obtenerIdentificadorSolicitud();
         byte[] digest = evidencia.calcularDigestIntencion();
         String actor = decision.obtenerIdentificadorSupervisor();
         String orden = decision.obtenerIdentificadorOrden();
@@ -252,12 +322,12 @@ final class RepositorioResolucionesJdbc {
                 "INSERT INTO idempotencia_financiera(actor_id,accion,request_id,orden_id,digest_intencion,"
                 + "vinculo_cifrado) VALUES (?,'RESOLVE_ORDER',?,?,?,?)")) {
             insercion.setString(1, actor);
-            insercion.setString(2, request.toString());
+            insercion.setString(2, identificadorSolicitud.toString());
             insercion.setString(3, orden);
             insercion.setBytes(4, digest);
-            insercion.setBytes(5, cifrado.cifrarCampo(CampoCifrado.VINCULO_IDEMPOTENCIA, request,
+            insercion.setBytes(5, cifrado.cifrarCampo(CampoCifrado.VINCULO_IDEMPOTENCIA, identificadorSolicitud,
                     CifradoEvidenciaFinanciera.construirVinculo(AccionProtocolo.RESOLVE_ORDER,
-                        actor, request, orden, digest)));
+                        actor, identificadorSolicitud, orden, digest)));
             exigirUnaFila(insercion.executeUpdate());
         }
     }

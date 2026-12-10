@@ -23,7 +23,7 @@ import securevault.core.seguridad.RegistroIv;
 
 public final class PruebasCifradoReposo {
     private static final UUID FILA = UUID.fromString("12345678-1234-1234-1234-123456789abc");
-    private static final String KID = "prueba-aes";
+    private static final String IDENTIFICADOR_CLAVE_AES = "prueba-aes";
     private final byte[] clave = new byte[32]; // Vector ficticio, exclusivo de pruebas.
     private final byte[] claro = "Beneficiario ficticio".getBytes(StandardCharsets.UTF_8);
     private final Set<String> reservas = new HashSet<>();
@@ -42,7 +42,7 @@ public final class PruebasCifradoReposo {
 
     @Before
     public void preparar() throws GeneralSecurityException {
-        cifrado = new CifradoReposo(KID, clave, registro);
+        cifrado = new CifradoReposo(IDENTIFICADOR_CLAVE_AES, clave, registro);
         sobre = cifrado.cifrar(CampoCifrado.BENEFICIARIO, FILA, claro).obtenerValor();
     }
 
@@ -90,16 +90,17 @@ public final class PruebasCifradoReposo {
                 !cifrado.descifrar(CampoCifrado.BENEFICIARIO, UUID.randomUUID(), sobre).esAceptado());
         byte[] otraClave = clave.clone();
         otraClave[0] = 1;
-        CifradoReposo distinto = new CifradoReposo(KID, otraClave, registro);
+        CifradoReposo distinto = new CifradoReposo(IDENTIFICADOR_CLAVE_AES, otraClave, registro);
         assertTrue("clave distinta", !distinto.descifrar(CampoCifrado.BENEFICIARIO, FILA, sobre).esAceptado());
-        CifradoReposo otroKid = new CifradoReposo("otra-key", clave, registro);
-        assertTrue("KID distinto", !otroKid.descifrar(CampoCifrado.BENEFICIARIO, FILA, sobre).esAceptado());
+        CifradoReposo cifradoOtroIdentificador = new CifradoReposo("otra-key", clave, registro);
+        assertTrue("KID distinto",
+                !cifradoOtroIdentificador.descifrar(CampoCifrado.BENEFICIARIO, FILA, sobre).esAceptado());
     }
 
     @Test
     public void descifrar_manipulacion_rechaza()
             throws GeneralSecurityException {
-        int inicioIv = 8 + KID.length();
+        int inicioIv = 8 + IDENTIFICADOR_CLAVE_AES.length();
         int[] posiciones = {0, 4, 8, inicioIv, inicioIv + 12, sobre.length - 1};
         for (int posicion : posiciones) {
             byte[] alterado = sobre.clone();
@@ -112,7 +113,7 @@ public final class PruebasCifradoReposo {
 
     @Test
     public void cifrar_reservaRechazada_noEntregaSobre() throws GeneralSecurityException {
-        CifradoReposo rechazo = new CifradoReposo(KID, clave, new RegistroIv() {
+        CifradoReposo rechazo = new CifradoReposo(IDENTIFICADOR_CLAVE_AES, clave, new RegistroIv() {
             @Override
             public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
                 return Estado.RECHAZADO;
@@ -123,7 +124,7 @@ public final class PruebasCifradoReposo {
 
     @Test
     public void cifrar_falloTecnicoReserva_noEntregaSobre() throws GeneralSecurityException {
-        CifradoReposo fallo = new CifradoReposo(KID, clave, new RegistroIv() {
+        CifradoReposo fallo = new CifradoReposo(IDENTIFICADOR_CLAVE_AES, clave, new RegistroIv() {
             @Override
             public Estado reservar(String identificadorClaveAes, byte[] huellaClaveAes, byte[] iv) {
                 return Estado.FALLO_TECNICO;
@@ -153,13 +154,13 @@ public final class PruebasCifradoReposo {
         // Construccion independiente del AAD con los valores exactos del contrato 07.
         byte[][] campos = {"SV-ATREST-v1".getBytes(StandardCharsets.UTF_8),
             tabla.getBytes(StandardCharsets.UTF_8), FILA.toString().getBytes(StandardCharsets.UTF_8),
-            columna.getBytes(StandardCharsets.UTF_8), KID.getBytes(StandardCharsets.UTF_8),
+            columna.getBytes(StandardCharsets.UTF_8), IDENTIFICADOR_CLAVE_AES.getBytes(StandardCharsets.UTF_8),
             "1".getBytes(StandardCharsets.UTF_8)};
         ByteBuffer aad = ByteBuffer.allocate(256);
         for (byte[] campo : campos) {
             aad.putInt(campo.length).put(campo);
         }
-        int inicioIv = 8 + KID.length();
+        int inicioIv = 8 + IDENTIFICADOR_CLAVE_AES.length();
         byte[] iv = Arrays.copyOfRange(sobreCifrado, inicioIv, inicioIv + 12);
         Cipher jca = Cipher.getInstance("AES/GCM/NoPadding");
         jca.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(clave, "AES"), new GCMParameterSpec(128, iv));
