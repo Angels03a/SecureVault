@@ -73,6 +73,16 @@ public final class RespaldoCanonico {
         return identificadorRespaldo;
     }
 
+    /** Comprueba los bytes que se conservaran, no un hash declarado por el cliente. */
+    boolean coincideContenido(byte[] contenido) throws NoSuchAlgorithmException {
+        boolean coincide = false;
+        if (contenido != null && contenido.length == longitudContenido) {
+            byte[] hashRecibido = MessageDigest.getInstance("SHA-256").digest(contenido);
+            coincide = MessageDigest.isEqual(hashContenido, hashRecibido);
+        }
+        return coincide;
+    }
+
     void escribir(DataOutputStream salida, int posicion) throws IOException {
         salida.writeInt(posicion);
         CodificacionCanonica.escribirTexto(salida, identificadorRespaldo);

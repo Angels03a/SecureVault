@@ -92,12 +92,52 @@ public final class OrdenCanonica {
             CodificacionCanonica.escribirTexto(salida, moneda);
             CodificacionCanonica.escribirTexto(salida, beneficiario);
             CodificacionCanonica.escribirTexto(salida, descripcion);
-            salida.writeInt(respaldos.size());
-            for (int posicion = 0; posicion < respaldos.size(); posicion++) {
-                respaldos.get(posicion).escribir(salida, posicion);
-            }
+            escribirRespaldos(salida);
         }
         return bytesCanonicos.toByteArray();
+    }
+
+    public String obtenerIdentificadorOperador() {
+        return identificadorOperador;
+    }
+
+    public String obtenerIdentificadorClaveOperador() {
+        return identificadorClaveOperador;
+    }
+
+    int obtenerCantidadRespaldos() {
+        return respaldos.size();
+    }
+
+    boolean coincideContenidoRespaldo(int posicion, byte[] contenido) throws NoSuchAlgorithmException {
+        boolean coincide = false;
+        if (posicion >= 0 && posicion < respaldos.size()) {
+            coincide = respaldos.get(posicion).coincideContenido(contenido);
+        }
+        return coincide;
+    }
+
+    private void escribirRespaldos(DataOutputStream salida) throws IOException {
+        salida.writeInt(respaldos.size());
+        for (int posicion = 0; posicion < respaldos.size(); posicion++) {
+            respaldos.get(posicion).escribir(salida, posicion);
+        }
+    }
+
+    /** Hash del sufijo canonico de respaldos, incluida cantidad y posiciones. */
+    byte[] obtenerHashRespaldos() throws IOException, NoSuchAlgorithmException {
+        ByteArrayOutputStream bytesRespaldos = new ByteArrayOutputStream();
+        try (DataOutputStream salida = new DataOutputStream(bytesRespaldos)) {
+            escribirRespaldos(salida);
+        }
+        byte[] manifiestoRespaldos = bytesRespaldos.toByteArray();
+        byte[] hashRespaldos;
+        try {
+            hashRespaldos = MessageDigest.getInstance("SHA-256").digest(manifiestoRespaldos);
+        } finally {
+            Arrays.fill(manifiestoRespaldos, (byte) 0);
+        }
+        return hashRespaldos;
     }
 
     public byte[] obtenerHash() throws IOException, NoSuchAlgorithmException {

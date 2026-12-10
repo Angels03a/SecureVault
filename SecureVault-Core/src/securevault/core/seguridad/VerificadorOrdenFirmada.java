@@ -1,0 +1,79 @@
+package securevault.core.seguridad;
+
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.time.Clock;
+import java.util.Arrays;
+import java.util.UUID;
+import securevault.common.dominio.OrdenCanonica;
+import securevault.common.dominio.OrdenFirmada;
+import securevault.common.protocolo.ResultadoOperacion;
+import securevault.common.seguridad.ClavePublicaFirma;
+import securevault.common.seguridad.FirmaDigital;
+
+/** Verifica evidencia de orden; el servicio autoritativo debe comprobar rol, cuenta y sesion bajo transaccion. */
+public final class VerificadorOrdenFirmada {
+    private final RegistroClavesFirma registro;
+    private final Clock reloj;
+
+    public VerificadorOrdenFirmada(RegistroClavesFirma registro, Clock reloj) {
+        if (registro == null || reloj == null) {
+            throw new IllegalArgumentException("Configuracion de verificacion de orden incompleta");
+        }
+        this.registro = registro;
+        this.reloj = reloj;
+    }
+
+    /** La identidad procede del JWT verificado en Core. Nunca se obtiene de un identificador del cliente. */
+    public ResultadoOperacion<OrdenFirmada> verificar(IdentidadSesion identidad, OrdenFirmada solicitud)
+            throws IOException, GeneralSecurityException {
+        ResultadoOperacion<OrdenFirmada> ordenVerificada = ResultadoOperacion.rechazado();
+        if (correspondeAlTitular(identidad, solicitud)) {
+            OrdenCanonica orden = solicitud.obtenerOrden();
+            ResultadoOperacion<ClavePublicaFirma> clave = registro.buscarActiva(identidad.obtenerIdentificadorUsuario(),
+                    orden.obtenerIdentificadorClaveOperador(), obtenerInstante());
+            if (clave.esAceptado() && verificarFirma(clave.obtenerValor(), solicitud)) {
+                ordenVerificada = ResultadoOperacion.aceptado(solicitud);
+            }
+        }
+        return ordenVerificada;
+    }
+
+    private static boolean correspondeAlTitular(IdentidadSesion identidad, OrdenFirmada solicitud) {
+        boolean corresponde = identidad != null && solicitud != null && solicitud.estaAbierta();
+        if (corresponde) {
+            UUID titular = identidad.obtenerIdentificadorUsuario();
+            corresponde = titular != null && titular.toString().equals(solicitud.obtenerOrden()
+                    .obtenerIdentificadorOperador());
+        }
+        return corresponde;
+    }
+
+    private static boolean verificarFirma(ClavePublicaFirma clave, OrdenFirmada solicitud)
+            throws IOException, GeneralSecurityException {
+        boolean esValida = false;
+        ResultadoOperacion<byte[]> firma = solicitud.copiarFirma();
+        if (firma.esAceptado()) {
+            byte[] bytesFirma = firma.obtenerValor();
+            try {
+                byte[] bytesCanonicos = solicitud.obtenerOrden().obtenerBytesCanonicos();
+                try {
+                    esValida = FirmaDigital.verificar(clave.obtenerClave(), bytesCanonicos, bytesFirma);
+                } finally {
+                    Arrays.fill(bytesCanonicos, (byte) 0);
+                }
+            } finally {
+                Arrays.fill(bytesFirma, (byte) 0);
+            }
+        }
+        return esValida;
+    }
+
+    private long obtenerInstante() throws GeneralSecurityException {
+        long instante = reloj.instant().getEpochSecond();
+        if (instante <= 0) {
+            throw new GeneralSecurityException("Reloj de verificacion de orden invalido");
+        }
+        return instante;
+    }
+}
