@@ -59,6 +59,21 @@ public final class PruebasCifradoReposo {
     }
 
     @Test
+    public void cifrar_decisionCanonica_respetaNuevoContexto() throws GeneralSecurityException {
+        ResultadoOperacion<byte[]> cifrada = cifrado.cifrar(CampoCifrado.DECISION_CANONICA, FILA, claro);
+        assertTrue(cifrada.esAceptado());
+        comprobarAad(cifrada.obtenerValor(), "resoluciones_orden", "decision_canonica_cifrada");
+    }
+
+    @Test
+    public void descifrar_decisionDeOtraOrden_rechaza() throws GeneralSecurityException {
+        ResultadoOperacion<byte[]> cifrada = cifrado.cifrar(CampoCifrado.DECISION_CANONICA, FILA, claro);
+        assertTrue(cifrada.esAceptado());
+        UUID otraOrden = UUID.fromString("12345678-1234-1234-1234-123456789abd");
+        assertTrue(!cifrado.descifrar(CampoCifrado.DECISION_CANONICA, otraOrden, cifrada.obtenerValor()).esAceptado());
+    }
+
+    @Test
     public void cifrar_mismoContenido_reservaIvDistinto()
             throws GeneralSecurityException {
         byte[] segundo = cifrado.cifrar(CampoCifrado.BENEFICIARIO, FILA, claro).obtenerValor();
@@ -131,22 +146,27 @@ public final class PruebasCifradoReposo {
 
     @Test
     public void cifrar_contratoAad_coincideConJca() throws GeneralSecurityException {
+        comprobarAad(sobre, "ordenes", "beneficiario_cifrado");
+    }
+
+    private void comprobarAad(byte[] sobreCifrado, String tabla, String columna) throws GeneralSecurityException {
         // Construccion independiente del AAD con los valores exactos del contrato 07.
         byte[][] campos = {"SV-ATREST-v1".getBytes(StandardCharsets.UTF_8),
-            "ordenes".getBytes(StandardCharsets.UTF_8), FILA.toString().getBytes(StandardCharsets.UTF_8),
-            "beneficiario_cifrado".getBytes(StandardCharsets.UTF_8), KID.getBytes(StandardCharsets.UTF_8),
+            tabla.getBytes(StandardCharsets.UTF_8), FILA.toString().getBytes(StandardCharsets.UTF_8),
+            columna.getBytes(StandardCharsets.UTF_8), KID.getBytes(StandardCharsets.UTF_8),
             "1".getBytes(StandardCharsets.UTF_8)};
         ByteBuffer aad = ByteBuffer.allocate(256);
         for (byte[] campo : campos) {
             aad.putInt(campo.length).put(campo);
         }
         int inicioIv = 8 + KID.length();
-        byte[] iv = Arrays.copyOfRange(sobre, inicioIv, inicioIv + 12);
+        byte[] iv = Arrays.copyOfRange(sobreCifrado, inicioIv, inicioIv + 12);
         Cipher jca = Cipher.getInstance("AES/GCM/NoPadding");
         jca.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(clave, "AES"), new GCMParameterSpec(128, iv));
         jca.updateAAD(Arrays.copyOf(aad.array(), aad.position()));
         assertTrue("formato y AAD compatibles con JCA independiente",
-                Arrays.equals(jca.doFinal(claro), Arrays.copyOfRange(sobre, inicioIv + 12, sobre.length)));
+                Arrays.equals(jca.doFinal(claro),
+                        Arrays.copyOfRange(sobreCifrado, inicioIv + 12, sobreCifrado.length)));
     }
 
 }

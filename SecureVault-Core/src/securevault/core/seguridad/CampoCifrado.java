@@ -7,7 +7,7 @@ public enum CampoCifrado {
     BENEFICIARIO("ordenes", "beneficiario_cifrado"),
     DESCRIPCION("ordenes", "descripcion_cifrada"),
     ORDEN_CANONICA("ordenes", "orden_canonica_cifrada"),
-    DECISION_CANONICA("ordenes", "decision_canonica_cifrada"),
+    DECISION_CANONICA("resoluciones_orden", "decision_canonica_cifrada"),
     NOMBRE_RESPALDO("respaldos", "nombre_cifrado"),
     CONTENIDO_RESPALDO("respaldos", "contenido_cifrado"),
     VINCULO_IDEMPOTENCIA("idempotencia_financiera", "vinculo_cifrado");

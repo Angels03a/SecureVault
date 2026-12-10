@@ -9,7 +9,8 @@ if (-not (Test-Path -LiteralPath $MySqlExe -PathType Leaf)) { throw 'No se encon
 if (-not (Test-Path -LiteralPath $CaPem -PathType Leaf)) { throw 'CA MySQL no encontrada.' }
 $sql = (Get-Content -LiteralPath (Join-Path $root 'sql\01-esquema.sql') -Raw) + "`n" +
        (Get-Content -LiteralPath (Join-Path $root 'sql\02-permisos.sql') -Raw) + "`n" +
-       (Get-Content -LiteralPath (Join-Path $root 'sql\06-migrar-finanzas.sql') -Raw)
+       (Get-Content -LiteralPath (Join-Path $root 'sql\06-migrar-finanzas.sql') -Raw) + "`n" +
+       (Get-Content -LiteralPath (Join-Path $root 'sql\07-migrar-resolucion.sql') -Raw)
 if ($Modo -eq 'Pruebas') {
     $sql = $sql.Replace('securevault', 'securevault_pruebas').Replace('sv_core', 'sv_core_prueba')
     $sql += @'
@@ -22,5 +23,6 @@ GRANT SELECT, INSERT ON securevault_pruebas.pruebas_cifrado TO 'sv_core_prueba'@
 '@
 }
 # No se incluyen contrasenas en los argumentos. MySQL solicita la clave administrativa y genera otra para runtime.
-& $MySqlExe '--host=127.0.0.1' '--port=3306' '--ssl-mode=VERIFY_CA' "--ssl-ca=$CaPem" '--user=root' '--password' "--execute=$sql"
+& $MySqlExe '--skip-force' '--host=127.0.0.1' '--port=3306' '--ssl-mode=VERIFY_CA' "--ssl-ca=$CaPem" `
+    '--user=root' '--password' "--execute=$sql"
 if ($LASTEXITCODE -ne 0) { throw 'Fallo el aprovisionamiento; no reejecutar a ciegas sobre un esquema parcial.' }
