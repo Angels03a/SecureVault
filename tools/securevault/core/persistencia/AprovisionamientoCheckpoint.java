@@ -54,9 +54,10 @@ public final class AprovisionamientoCheckpoint {
             conexion.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             conexion.setAutoCommit(false);
             try {
+                long inicio = System.nanoTime();
                 BitacoraSeguridadJdbc.CabezaBitacora cabeza =
                         new BitacoraSeguridadJdbc(instalacion).obtenerCabezaVerificada(conexion);
-                inicializado = evidencia.verificar(conexion) == EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE
+                inicializado = evidencia.verificar(conexion, inicio) == EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE
                         && anclaje.inicializar(cabeza);
                 conexion.commit();
             } catch (SQLException | IOException | GeneralSecurityException | RuntimeException excepcion) {

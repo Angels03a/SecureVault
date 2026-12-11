@@ -93,6 +93,7 @@ final class ServicioAuditoria {
 
     private PaginaAuditoria prepararPagina(Connection conexion, SolicitudTransporte solicitud,
             IdentidadSesion identidad) throws SQLException, IOException, GeneralSecurityException {
+        long inicio = System.nanoTime();
         BitacoraSeguridadJdbc.CabezaBitacora cabeza = bitacora.obtenerCabezaVerificada(conexion);
         ConsultaAuditoria consulta = solicitud.obtenerConsultaAuditoria().obtenerValor();
         long secuenciaCorte = cabeza.obtenerSecuencia();
@@ -112,7 +113,7 @@ final class ServicioAuditoria {
             byte[] contenido = ConsultaAuditoria.construirContenidoCursor(secuenciaCorte, ultima, hash);
             cursor = ConsultaAuditoria.construirCursor(contenido, calcularMac(contenido, identidad));
         }
-        EstadoFirmaConsultada estado = evidencia.verificar(conexion);
+        EstadoFirmaConsultada estado = evidencia.verificar(conexion, inicio);
         String estadoFinanciero = "INDETERMINATE";
         if (estado == EstadoFirmaConsultada.VALIDA_MATEMATICAMENTE) {
             estadoFinanciero = "VERIFIED_MATHEMATICALLY";

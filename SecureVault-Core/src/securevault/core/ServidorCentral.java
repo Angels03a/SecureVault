@@ -19,6 +19,7 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
+import securevault.common.configuracion.ConfiguracionLocal;
 import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.seguridad.AutenticadorM2m;
@@ -42,7 +43,10 @@ public final class ServidorCentral {
 
     public static void main(String[] argumentos) {
         try {
-            iniciar();
+            if (!ConfiguracionLocal.ejecutarServidor(ConfiguracionLocal.Componente.CORE, ServidorCentral.class)) {
+                ConfiguracionLocal.vigilarLanzador();
+                iniciar();
+            }
         } catch (BindException excepcion) {
             registrarFallo("Puerto de escucha ocupado o direccion local no disponible", excepcion);
         } catch (SSLHandshakeException excepcion) {

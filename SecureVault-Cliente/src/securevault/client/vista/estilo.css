@@ -1,0 +1,53 @@
+.root {
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 13px;
+    -fx-base: #f5f7fa;
+    -fx-background-color: #f5f7fa;
+    -fx-accent: #245fa4;
+    -fx-focus-color: #245fa4;
+    -fx-faint-focus-color: transparent;
+}
+.barra {
+    -fx-background-color: #142b49;
+    -fx-padding: 14 22 14 22;
+}
+.marca { -fx-font-size: 22px; -fx-font-weight: bold; -fx-text-fill: white; }
+.usuario { -fx-text-fill: #e5edf7; }
+.titulo { -fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: #142b49; }
+.subtitulo { -fx-text-fill: #475569; }
+.seccion { -fx-font-weight: bold; -fx-font-size: 15px; -fx-text-fill: #142b49; }
+.formulario-acceso, .panel {
+    -fx-background-color: white;
+    -fx-border-color: #d6dde7;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+    -fx-padding: 18;
+}
+.button {
+    -fx-background-color: #245fa4;
+    -fx-text-fill: white;
+    -fx-background-radius: 4;
+    -fx-padding: 8 14 8 14;
+    -fx-cursor: hand;
+}
+.button:hover { -fx-background-color: #194b86; }
+.button:focused { -fx-border-color: #7db7fa; -fx-border-width: 2; -fx-border-radius: 4; }
+.secundario { -fx-background-color: #e2e8f0; -fx-text-fill: #142b49; }
+.secundario:hover { -fx-background-color: #cbd5e1; }
+.autorizar { -fx-background-color: #187044; }
+.autorizar:hover { -fx-background-color: #125b36; }
+.rechazar { -fx-background-color: #a72d2d; }
+.rechazar:hover { -fx-background-color: #892323; }
+.tecla { -fx-min-width: 65; -fx-min-height: 42; -fx-font-size: 16px; }
+.mascara { -fx-font-size: 22px; -fx-text-fill: #142b49; }
+.estado { -fx-padding: 12 20 12 20; -fx-background-color: #e7edf5; -fx-text-fill: #142b49; }
+.text-field, .text-area { -fx-background-color: white; -fx-border-color: #c5d0df; -fx-border-radius: 3; }
+.table-view .column-header-background { -fx-background-color: #e5ebf3; }
+.table-view .column-header, .table-view .filler { -fx-background-color: transparent; }
+.table-view .column-header .label { -fx-text-fill: #142b49; }
+.table-row-cell { -fx-cell-size: 30px; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: #f5f7fa; }
+
+.estado-verificado { -fx-text-fill: #187044; -fx-font-weight: bold; }
+.estado-advertencia { -fx-text-fill: #925b12; -fx-font-weight: bold; }
+.estado-error { -fx-text-fill: #a72d2d; -fx-font-weight: bold; }

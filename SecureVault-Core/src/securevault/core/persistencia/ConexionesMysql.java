@@ -43,7 +43,8 @@ public final class ConexionesMysql {
         String usuario = ConfiguracionEntorno.obtenerValorObligatorio("SV_DB_USER");
         boolean esProduccion = "securevault".equals(esquema) && "sv_core".equals(usuario);
         boolean esPrueba = "securevault_pruebas".equals(esquema) && "sv_core_prueba".equals(usuario);
-        if (!esProduccion && !esPrueba) {
+        boolean esDemostracion = "securevault_demo".equals(esquema) && "sv_core_demo".equals(usuario);
+        if (!esProduccion && !esPrueba && !esDemostracion) {
             throw new ExcepcionConfiguracionInvalida("Cuenta o esquema de Core invalido");
         }
         int puerto = ConfiguracionEntorno.obtenerPuertoObligatorio("SV_DB_PORT");

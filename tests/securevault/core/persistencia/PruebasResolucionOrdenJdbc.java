@@ -57,12 +57,14 @@ import securevault.common.dominio.DecisionFirmada;
 import securevault.common.dominio.Monto;
 import securevault.common.dominio.EstadoFirmaConsultada;
 import securevault.common.dominio.OrdenCanonica;
+import securevault.common.dominio.OrdenFirmada;
 import securevault.common.dominio.RespaldoCanonico;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.ConsultaAuditoria;
 import securevault.common.protocolo.ConsultaOrden;
 import securevault.common.protocolo.RespuestaConsultaOrden;
 import securevault.common.protocolo.PaginaAuditoria;
+import securevault.common.protocolo.PerfilSesion;
 import securevault.common.protocolo.DesafioDecision;
 import securevault.common.protocolo.RespuestaTransporte;
 import securevault.common.protocolo.ResultadoOperacion;
@@ -302,18 +304,14 @@ public final class PruebasResolucionOrdenJdbc {
         if (!esIntegracionRed) {
             tokenOperador = tokens.emitir(operador);
         }
-        String trama = "{\"version\":1,\"requestId\":\"" + UUID.randomUUID()
-                + "\",\"action\":\"CREATE_ORDER\",\"token\":\""
-                + tokenOperador + "\",\"payload\":{\"orderId\":\"" + orden + "\",\"operatorId\":\"" + operador
-                + "\",\"operatorKeyId\":\"" + identificadorClaveOperador
-                + "\",\"amount\":\"12.34\",\"currency\":\"MXN\","
-                + "\"beneficiary\":\"Beneficiario ficticio\",\"description\":\"Prueba MFA\","
-                + "\"attachments\":[{\"attachmentId\":\""
-                + respaldo + "\",\"mime\":\"application/pdf\",\"displayName\":\"archivo.pdf\",\"content\":\""
-                + Base64.getEncoder().encodeToString(CONTENIDO) + "\"}],\"signature\":\""
-                + Base64.getEncoder().encodeToString(firmaOriginal) + "\"}}";
-        try (RespuestaTransporte respuesta = intercambiar(trama.getBytes(StandardCharsets.UTF_8))) {
-            assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+        try (OrdenFirmada firmada = obtener(OrdenFirmada.crear(original, Collections.singletonList(CONTENIDO),
+                firmaOriginal))) {
+            byte[] trama = obtener(SolicitudSesion.crearOrden(UUID.randomUUID(), firmada,
+                    new CredencialLecturaUnica(tokenOperador.toCharArray())));
+            try (RespuestaTransporte respuesta = intercambiar(trama)) {
+                assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+                assertEquals(orden, obtener(respuesta.obtenerIdentificadorOrden()));
+            }
         }
     }
 
@@ -1079,15 +1077,27 @@ public final class PruebasResolucionOrdenJdbc {
         try (RespuestaTransporte respuesta = intercambiar(obtener(SolicitudAutenticacion.crearMfa(UUID.randomUUID(),
                 verificacion, new CredencialLecturaUnica(calcularCodigo(semillaCuenta)))))) {
             assertEquals(CodigoRespuesta.OK, respuesta.obtenerCodigo());
+            PerfilSesion perfil = obtener(respuesta.obtenerPerfilSesion());
+            assertEquals(usuario, perfil.obtenerUsuario());
+            assertEquals(rolEsperado(usuario), perfil.obtenerRol());
             char[] caracteres = obtener(respuesta.consumirTokenSesion());
             try {
                 token = new String(caracteres);
                 assertEquals(usuario, obtener(tokens.validar(token)).obtenerIdentificadorUsuario());
+                assertEquals(obtener(tokens.validar(token)).obtenerVenceUtc(), perfil.obtenerVenceUtc());
             } finally {
                 Arrays.fill(caracteres, '\0');
             }
         }
         return token;
+    }
+
+    private PerfilSesion.Rol rolEsperado(UUID usuario) {
+        PerfilSesion.Rol rol = PerfilSesion.Rol.OPERADOR;
+        if (usuario.equals(supervisor)) {
+            rol = PerfilSesion.Rol.SUPERVISOR;
+        }
+        return rol;
     }
 
     private void esperarSiguienteTotpRed() throws SQLException, InterruptedException {

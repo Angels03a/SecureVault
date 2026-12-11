@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$MySqlExe,
     [Parameter(Mandatory=$true)][string]$CaPem,
-    [ValidateSet('Pruebas','Produccion')][string]$Modo = 'Pruebas'
+    [ValidateSet('Pruebas','Produccion','Demostracion')][string]$Modo = 'Pruebas'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,6 +21,10 @@ CREATE TABLE securevault_pruebas.pruebas_cifrado (
 ) ENGINE=InnoDB;
 GRANT SELECT, INSERT ON securevault_pruebas.pruebas_cifrado TO 'sv_core_prueba'@'127.0.0.1';
 '@
+}
+if ($Modo -eq 'Demostracion') {
+    $sql = $sql.Replace('securevault', 'securevault_demo').Replace('sv_core', 'sv_core_demo')
+    $sql += "`nCREATE INDEX idx_bitacora_orden_evento ON securevault_demo.bitacora_seguridad (orden_id,accion,resultado,secuencia);"
 }
 # No se incluyen contrasenas en los argumentos. MySQL solicita la clave administrativa y genera otra para runtime.
 & $MySqlExe '--skip-force' '--host=127.0.0.1' '--port=3306' '--ssl-mode=VERIFY_CA' "--ssl-ca=$CaPem" `

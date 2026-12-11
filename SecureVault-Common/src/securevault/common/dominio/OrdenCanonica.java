@@ -68,8 +68,15 @@ public final class OrdenCanonica {
     }
 
     private static boolean esDatosDescriptivosValidos(String beneficiario, String descripcion) {
-        return CodificacionCanonica.esTextoValido(beneficiario, 120)
-                && CodificacionCanonica.esTextoValido(descripcion, 1024);
+        return esBeneficiarioValido(beneficiario) && esDescripcionValida(descripcion);
+    }
+
+    public static boolean esBeneficiarioValido(String beneficiario) {
+        return CodificacionCanonica.esTextoValido(beneficiario, 120);
+    }
+
+    public static boolean esDescripcionValida(String descripcion) {
+        return CodificacionCanonica.esTextoValido(descripcion, 1024);
     }
 
     private static boolean sonRespaldosValidos(List<RespaldoCanonico> respaldos) {

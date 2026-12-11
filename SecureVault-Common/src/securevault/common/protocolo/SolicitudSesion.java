@@ -96,6 +96,45 @@ public final class SolicitudSesion implements AutoCloseable {
         return crearSolicitudProtegida(new SolicitudTransporte(solicitud, AccionProtocolo.LOGOUT), token);
     }
 
+    /** Consume el token y serializa la orden firmada; el llamador conserva la orden para reconciliacion. */
+    public static ResultadoOperacion<byte[]> crearOrden(UUID solicitud, OrdenFirmada orden,
+            CredencialLecturaUnica token) {
+        ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
+        if (token != null) {
+            try (CredencialLecturaUnica lectura = token) {
+                ResultadoOperacion<char[]> caracteres = lectura.consumir();
+                if (caracteres.esAceptado()) {
+                    char[] secreto = caracteres.obtenerValor();
+                    try {
+                        trama = codificarOrden(solicitud, orden, secreto);
+                    } finally {
+                        Arrays.fill(secreto, '\0');
+                    }
+                }
+            }
+        }
+        return trama;
+    }
+
+    private static ResultadoOperacion<byte[]> codificarOrden(UUID solicitud, OrdenFirmada orden, char[] token) {
+        ResultadoOperacion<byte[]> trama = ResultadoOperacion.rechazado();
+        if (solicitud != null && orden != null && orden.estaAbierta() && esTokenValido(token)) {
+            byte[] carga = new CodificadorOrdenJson().codificar(orden);
+            try {
+                SolicitudTransporte transporte = new SolicitudTransporte(solicitud, AccionProtocolo.CREATE_ORDER);
+                byte[] bytes = construirTrama(transporte, token, carga);
+                if (bytes.length <= LimitesProtocolo.MAX_BYTES_TRAMA_CLIENTE) {
+                    trama = ResultadoOperacion.aceptado(bytes);
+                } else {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+            } finally {
+                Arrays.fill(carga, (byte) 0);
+            }
+        }
+        return trama;
+    }
+
     public static ResultadoOperacion<byte[]> crearConsulta(UUID solicitud, ConsultaOrden consulta,
             CredencialLecturaUnica token) {
         SolicitudTransporte transporte = null;

@@ -3,7 +3,8 @@ package securevault.common.protocolo;
 /** Resultado explícito de una operación que puede rechazar una entrada sin lanzar una excepción. */
 public final class ResultadoOperacion<T> {
     public enum Estado {
-        ACEPTADO, RECHAZADO, TIEMPO_AGOTADO, FALLO_TRANSPORTE, FALLO_SEGURIDAD, FALLO_TECNICO
+        ACEPTADO, RECHAZADO, TIEMPO_AGOTADO, FALLO_TRANSPORTE, FALLO_SEGURIDAD, FALLO_TECNICO,
+        FALLO_CUSTODIA, ARCHIVO_EXISTENTE
     }
 
     private final Estado estado;

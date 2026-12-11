@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.function.LongSupplier;
 import javax.net.ssl.SSLSocket;
+import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodificadorTramas;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.RespuestaTransporte;
@@ -89,6 +90,9 @@ final class ReenviadorSolicitudes {
             if (plazo.asociarSalida(tcp)) {
                 try (SSLSocket conexionCore = transporte.conectar(direccionCore, tcp, temporizador)) {
                     if (codificadorSolicitudesM2m.escribirTrama(conexionCore.getOutputStream(), sobreM2m)) {
+                        if (solicitud.obtenerAccion() == AccionProtocolo.AUDIT) {
+                            TransporteTls.ampliarEsperaAuditoria(conexionCore, false);
+                        }
                         esProcesada = entregarRespuesta(conexionCore, conexion, solicitud);
                     }
                 }

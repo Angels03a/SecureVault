@@ -1,3 +1,4 @@
+param([string]$Identificador)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $jwt = & (Join-Path $PSScriptRoot 'Get-JwtClasspath.ps1')
@@ -22,7 +23,12 @@ try {
     $sources += Join-Path $root 'tools\securevault\core\persistencia\AprovisionamientoUsuario.java'
     & $javac -encoding UTF-8 -source 1.8 -target 1.8 -cp $jwt -d $output @sources
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion de aprovisionamiento.' }
-    & $java -cp "$output;$driver;$jwt" securevault.core.persistencia.AprovisionamientoUsuario
+    $argumentos = @()
+    if ($Identificador) {
+        if ($env:SV_DB_SCHEMA -ne 'securevault_demo') { throw 'UUID explicito solo en demostracion.' }
+        $argumentos += ([Guid]::Parse($Identificador).ToString())
+    }
+    & $java -cp "$output;$driver;$jwt" securevault.core.persistencia.AprovisionamientoUsuario @argumentos
     if ($LASTEXITCODE -ne 0) { throw 'Alta no confirmada; revisar antes de repetir.' }
 } finally {
     if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }

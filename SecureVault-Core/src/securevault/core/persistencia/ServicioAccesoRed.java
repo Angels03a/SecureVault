@@ -17,6 +17,8 @@ import securevault.common.configuracion.ExcepcionConfiguracionInvalida;
 import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.RespuestaTransporte;
+import securevault.common.protocolo.PerfilSesion;
+import securevault.core.seguridad.IdentidadSesion;
 import securevault.common.protocolo.ResultadoOperacion;
 import securevault.common.protocolo.SolicitudAutenticacion;
 import securevault.common.protocolo.SolicitudSesion;
@@ -251,10 +253,25 @@ public final class ServicioAccesoRed {
                     verificacion.obtenerVenceUtc());
         } else if (acceso.obtenerEstado() == ResultadoAutenticacion.Estado.MFA_CONFIRMADA) {
             // procesar() ya confirmo y cerro la transaccion. No se usa el metodo tentativo de pruebas.
-            String token = tokens.emitir(acceso.obtenerUsuarioConfirmado().obtenerValor());
-            respuesta = RespuestaTransporte.crearSesion(solicitud, token);
+            respuesta = crearSesionConfirmada(solicitud, acceso);
         } else {
             respuesta = solicitud.crearRespuestaRechazo(acceso.obtenerCodigo());
+        }
+        return respuesta;
+    }
+
+    private byte[] crearSesionConfirmada(SolicitudTransporte solicitud, ResultadoAutenticacion acceso) {
+        UUID usuario = acceso.obtenerUsuarioConfirmado().obtenerValor();
+        String token = tokens.emitir(usuario);
+        ResultadoOperacion<IdentidadSesion> identidad = tokens.validar(token);
+        byte[] respuesta = solicitud.crearRespuestaNoDisponible();
+        if (identidad.esAceptado()) {
+            PerfilSesion.Rol rol = PerfilSesion.Rol.valueOf(acceso.obtenerRolConfirmado().obtenerValor());
+            ResultadoOperacion<PerfilSesion> perfil = PerfilSesion.crear(usuario, rol,
+                    identidad.obtenerValor().obtenerVenceUtc());
+            if (perfil.esAceptado()) {
+                respuesta = RespuestaTransporte.crearSesion(solicitud, token, perfil.obtenerValor());
+            }
         }
         return respuesta;
     }

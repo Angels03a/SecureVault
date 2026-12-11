@@ -12,6 +12,7 @@ import java.util.logging.Logger;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import securevault.common.configuracion.ConfiguracionEntorno;
+import securevault.common.protocolo.AccionProtocolo;
 import securevault.common.protocolo.CodificadorTramas;
 import securevault.common.protocolo.CodigoRespuesta;
 import securevault.common.protocolo.LimitesProtocolo;
@@ -90,6 +91,9 @@ public final class ConexionProxy {
         try (Socket tcp = new Socket(); PlazoConexion plazo = new PlazoConexion(tcp, temporizador)) {
             try (SSLSocket proxy = transporte.conectar(destino, tcp, temporizador)) {
                 if (plazo.estaVigente() && solicitudes.escribirTrama(proxy.getOutputStream(), cuerpo)) {
+                    if (solicitud.obtenerAccion() == AccionProtocolo.AUDIT) {
+                        TransporteTls.ampliarEsperaAuditoria(proxy, true);
+                    }
                     respuesta = leerRespuesta(proxy, solicitud);
                 }
             }

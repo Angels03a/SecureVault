@@ -19,7 +19,9 @@ public final class RespuestaTransporte implements AutoCloseable {
     private static final String FORMATO_JWT = LimitesProtocolo.FORMATO_TOKEN_SESION;
     private static final Pattern TOKEN = Pattern.compile(FORMATO_JWT);
     private static final Pattern RESPUESTA_MFA = Pattern.compile(INICIO_OK
-            + "\"token\":\"(" + FORMATO_JWT + ")\"\\}\\}");
+            + "\"token\":\"(" + FORMATO_JWT + ")\""
+            + "(?:,\"userId\":\"(" + UUID_CANONICO + ")\",\"role\":\"(OPERADOR|SUPERVISOR|AUDITOR)\","
+            + "\"expiresAt\":([1-9][0-9]{0,11}))?\\}\\}");
     private static final Pattern RESPUESTA_ORDEN = Pattern.compile(INICIO_OK
             + "\"orderId\":\"(" + UUID_CANONICO + ")\"\\}\\}");
     private static final Pattern RESPUESTA_DESAFIO = Pattern.compile(INICIO_OK
@@ -35,6 +37,7 @@ public final class RespuestaTransporte implements AutoCloseable {
     private RespuestaConsultaOrden consultaOrden;
     private DesafioDecision desafioDecision;
     private PaginaAuditoria paginaAuditoria;
+    private PerfilSesion perfilSesion;
 
     private RespuestaTransporte(CodigoRespuesta codigo, String identificadorVerificacion, long venceUtc,
             char[] token) {
@@ -66,6 +69,10 @@ public final class RespuestaTransporte implements AutoCloseable {
 
     public ResultadoOperacion<DesafioDecision> obtenerDesafioDecision() {
         return ResultadoOperacion.desdeTransferencia(desafioDecision);
+    }
+
+    public ResultadoOperacion<PerfilSesion> obtenerPerfilSesion() {
+        return ResultadoOperacion.desdeTransferencia(perfilSesion);
     }
 
     public CodigoRespuesta obtenerCodigo() {
@@ -135,20 +142,33 @@ public final class RespuestaTransporte implements AutoCloseable {
     }
 
     public static byte[] crearSesion(SolicitudTransporte solicitud, String token) {
+        return crearSesion(solicitud, token, null);
+    }
+
+    /** Perfil informativo: el JWT y la comprobacion RBAC no cambian. */
+    public static byte[] crearSesion(SolicitudTransporte solicitud, String token, PerfilSesion perfil) {
         if (solicitud.obtenerAccion() != AccionProtocolo.MFA_VERIFY || token == null
                 || !TOKEN.matcher(token).matches()) {
             throw new IllegalArgumentException("Token de sesion invalido");
         }
         byte[] prefijo = (crearInicio(solicitud) + "\"token\":\"").getBytes(StandardCharsets.US_ASCII);
-        byte[] contenido = new byte[prefijo.length + token.length() + 3];
+        byte[] sufijo = crearSufijoSesion(perfil);
+        byte[] contenido = new byte[prefijo.length + token.length() + sufijo.length];
         System.arraycopy(prefijo, 0, contenido, 0, prefijo.length);
         for (int indice = 0; indice < token.length(); indice++) {
             contenido[prefijo.length + indice] = (byte) token.charAt(indice);
         }
-        contenido[contenido.length - 3] = '"';
-        contenido[contenido.length - 2] = '}';
-        contenido[contenido.length - 1] = '}';
+        System.arraycopy(sufijo, 0, contenido, prefijo.length + token.length(), sufijo.length);
         return contenido;
+    }
+
+    private static byte[] crearSufijoSesion(PerfilSesion perfil) {
+        String sufijo = "\"}}";
+        if (perfil != null) {
+            sufijo = "\",\"userId\":\"" + perfil.obtenerUsuario() + "\",\"role\":\""
+                    + perfil.obtenerRol().name() + "\",\"expiresAt\":" + perfil.obtenerVenceUtc() + "}}";
+        }
+        return sufijo.getBytes(StandardCharsets.US_ASCII);
     }
 
     /** Solo Core debe confirmar el cierre despues del commit de revocacion. */
@@ -323,10 +343,29 @@ public final class RespuestaTransporte implements AutoCloseable {
         } else if (solicitud.obtenerAccion() == AccionProtocolo.DECISION_CHALLENGE) {
             interpretada = interpretarDesafio(respuesta, solicitud);
         } else if (solicitud.obtenerAccion() == AccionProtocolo.MFA_VERIFY) {
-            Matcher sesion = RESPUESTA_MFA.matcher(CharBuffer.wrap(respuesta));
-            if (coincideSolicitud(sesion, solicitud)) {
+            interpretada = interpretarSesion(respuesta, solicitud);
+        }
+        return interpretada;
+    }
+
+    private static ResultadoOperacion<RespuestaTransporte> interpretarSesion(char[] respuesta,
+            SolicitudTransporte solicitud) {
+        ResultadoOperacion<RespuestaTransporte> interpretada = ResultadoOperacion.rechazado();
+        Matcher sesion = RESPUESTA_MFA.matcher(CharBuffer.wrap(respuesta));
+        if (coincideSolicitud(sesion, solicitud)) {
+            PerfilSesion perfil = null;
+            if (sesion.group(3) != null) {
+                ResultadoOperacion<PerfilSesion> lectura = PerfilSesion.crear(UUID.fromString(sesion.group(3)),
+                        PerfilSesion.Rol.valueOf(sesion.group(4)), Long.parseLong(sesion.group(5)));
+                if (lectura.esAceptado()) {
+                    perfil = lectura.obtenerValor();
+                }
+            }
+            if (sesion.group(3) == null || perfil != null) {
                 char[] token = Arrays.copyOfRange(respuesta, sesion.start(2), sesion.end(2));
-                interpretada = ResultadoOperacion.aceptado(new RespuestaTransporte(CodigoRespuesta.OK, null, 0, token));
+                RespuestaTransporte confirmada = new RespuestaTransporte(CodigoRespuesta.OK, null, 0, token);
+                confirmada.perfilSesion = perfil;
+                interpretada = ResultadoOperacion.aceptado(confirmada);
             }
         }
         return interpretada;

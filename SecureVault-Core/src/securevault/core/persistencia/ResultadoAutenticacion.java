@@ -79,6 +79,14 @@ final class ResultadoAutenticacion {
         return usuarioConfirmado;
     }
 
+    ResultadoOperacion<String> obtenerRolConfirmado() {
+        ResultadoOperacion<String> resultado = ResultadoOperacion.rechazado();
+        if (estado == Estado.MFA_CONFIRMADA) {
+            resultado = ResultadoOperacion.aceptado(rol);
+        }
+        return resultado;
+    }
+
     EventoBitacora crearEvento(SolicitudAutenticacion solicitud, long instanteUtc) {
         String actor = null;
         if (identificadorUsuario != null) {

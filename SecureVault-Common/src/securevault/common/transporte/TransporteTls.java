@@ -42,6 +42,8 @@ public final class TransporteTls {
     private static final int TIEMPO_CONEXION_MS = 3000;
     private static final int TIEMPO_LECTURA_MS = 5000;
     private static final int TIEMPO_HANDSHAKE_MS = 5000;
+    private static final int ESPERA_CORE_MS = 12000;
+    private static final int ESPERA_CLIENTE_MS = 16000;
     private static final int MAX_CONEXIONES_PENDIENTES = 16;
 
     private final SSLContext contextoTls;
@@ -255,6 +257,15 @@ public final class TransporteTls {
         }
         socket.setSSLParameters(parametrosTls);
         socket.setSoTimeout(TIEMPO_LECTURA_MS);
+    }
+
+    /** Solo para esperar una respuesta de auditoria; no cambia handshake, entrada ni plazo absoluto. */
+    public static void ampliarEsperaAuditoria(SSLSocket socket, boolean esClienteVisual) throws IOException {
+        int espera = ESPERA_CORE_MS;
+        if (esClienteVisual) {
+            espera = ESPERA_CLIENTE_MS;
+        }
+        socket.setSoTimeout(espera);
     }
 
     private static String[] seleccionarSuites(String[] suitesSoportadas) throws SSLException {
